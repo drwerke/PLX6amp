@@ -1,0 +1,173 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 PLX6amp contributors */
+/* French: machine translation, not reviewed by a native speaker. */
+
+"err.ok" = "ok";
+"err.url" = "Adresse non valide";
+"err.dns" = "Nom du serveur introuvable";
+"err.cleartext" = "Connexion non chiffrée autorisée seulement sur le réseau local";
+"err.connect" = "Serveur inaccessible";
+"err.tls" = "Erreur de connexion sécurisée";
+"err.verify" = "Certificat du serveur refusé. Vérifiez la date et l'heure de l'appareil";
+"err.timeout" = "Le serveur ne répond pas";
+"err.cancel" = "Annulé";
+"err.proto" = "Réponse du serveur non valide";
+"err.truncated" = "La réponse a été interrompue";
+"err.io" = "Erreur réseau";
+"err.generic" = "Une erreur s'est produite";
+"err.auth" = "Accès refusé : déconnectez-vous puis reconnectez-vous";
+"err.network" = "Réseau perdu : la lecture reprendra à son retour";
+"err.memory" = "Mémoire insuffisante pour la lecture";
+"err.audio" = "Sortie audio indisponible (%d)";
+"err.track" = "Morceau ignoré : %@";
+"err.track.http" = "Morceau ignoré (erreur du serveur %d)";
+
+"conn.trying" = "Recherche du serveur…";
+"conn.offline" = "Serveur inaccessible. Nouvel essai bientôt";
+"conn.connected" = "Connecté (%@)";
+
+"kind.locale" = "réseau local";
+"kind.locale in chiaro" = "réseau local, non chiffré";
+"kind.remota" = "accès à distance";
+"kind.relay" = "relais";
+"kind.manuale" = "manuel, non chiffré";
+
+"menu.home" = "Accueil";
+"menu.search" = "Rechercher";
+"menu.artists" = "Artistes";
+"menu.albums" = "Albums";
+"menu.playlists" = "Listes de lecture";
+"menu.now" = "En cours";
+"menu.settings" = "Réglages";
+
+"home.added" = "Ajouts récents";
+"home.played" = "Écoutés récemment";
+
+"tracks" = "Morceaux";
+
+"search.placeholder" = "Artistes, albums, morceaux";
+"search.none" = "Aucun résultat";
+
+"loading" = "Chargement…";
+
+"empty" = "Rien ici pour l'instant";
+
+"tapRetry" = "Touchez pour réessayer";
+
+"noServer" = "Aucun serveur choisi. Ouvrez les Réglages.";
+
+"noLibrary" = "Le serveur n'a aucune bibliothèque musicale";
+
+"play" = "Lire";
+
+"shuffle" = "Aléatoire";
+
+"cancel" = "Annuler";
+
+"close" = "Fermer";
+
+"connect" = "Connecter";
+
+"queue.title" = "File d'attente";
+"queue.playNow" = "Lire maintenant";
+"queue.playNext" = "Lire ensuite";
+"queue.add" = "Ajouter à la file";
+
+"now.nothing" = "Aucune lecture en cours";
+"now.hint" = "Choisissez un morceau dans la bibliothèque";
+"now.buffering" = "En attente du réseau…";
+
+"format.original" = "%@ d'origine";
+"format.converted" = "%@ converti en MP3 %d";
+
+"quality.original" = "D'origine";
+
+"settings.server" = "Serveur";
+"settings.serverName" = "Nom";
+"settings.library" = "Bibliothèque";
+"settings.change" = "Changer de serveur";
+"settings.quality" = "Qualité audio";
+"settings.home" = "À la maison";
+"settings.away" = "À l'extérieur";
+"settings.qualityNote" = "S'applique au morceau suivant ou au prochain saut.";
+"settings.covers" = "Pochettes";
+"settings.limit" = "Limite du cache";
+"settings.clear" = "Vider le cache";
+"settings.about" = "À propos";
+"settings.diag" = "Diagnostic";
+"settings.account" = "Compte";
+"settings.logout" = "Se déconnecter";
+"settings.forget" = "Oublier le serveur";
+
+"data.title" = "Consommation de données";
+"data.message" = "La qualité d'origine à l'extérieur peut consommer plus de 500 Mo par heure sur le réseau mobile.";
+"data.use" = "Garder l'origine";
+
+"logout.title" = "Se déconnecter ?";
+"logout.message" = "Le serveur, la file d'attente et les pochettes enregistrées seront supprimés de cet appareil.";
+"logout.ok" = "Se déconnecter";
+
+"setup.title" = "Connecter le serveur";
+"setup.account" = "Compte";
+"setup.login" = "Se connecter avec un code";
+"setup.askingPin" = "Demande du code…";
+"setup.enterPin" = "Ouvrez plex.tv/link sur un autre appareil et saisissez le code.";
+"setup.expired" = "Code expiré : réessayez.";
+"setup.searching" = "Recherche des serveurs…";
+"setup.search" = "Chercher à nouveau";
+"setup.servers" = "Vos serveurs";
+"setup.tapServer" = "Touchez le serveur à utiliser.";
+"setup.noServers" = "Aucun serveur sur ce compte.";
+"setup.manualHeader" = "Sans recherche";
+"setup.manual" = "Saisir l'IP et le port";
+"setup.manualName" = "Serveur manuel";
+"setup.manualNote" = "Uniquement des adresses du réseau local (ex. 192.168.x.x). La connexion n'est pas chiffrée.";
+"setup.badAddress" = "Adresse refusée";
+
+"ax.menu" = "Menu";
+"ax.down" = "Fermer";
+"ax.queue" = "File d'attente";
+"ax.more" = "Autres actions";
+"ax.prev" = "Précédent";
+"ax.play" = "Lecture ou pause";
+"ax.next" = "Suivant";
+"ax.repeat" = "Répéter";
+"ax.position" = "Position dans le morceau";
+
+"ok" = "OK";
+
+"menu.songs" = "Morceaux";
+
+"home.all" = "Tout voir";
+"home.most" = "Les plus écoutés";
+"home.rediscover" = "Albums à redécouvrir";
+"home.random" = "Albums au hasard";
+"home.artists" = "Artistes";
+"home.shuffleAll" = "Lecture aléatoire de toute la musique";
+
+"songs.random" = "Lecture aléatoire";
+"songs.title" = "Titre";
+"songs.artist" = "Artiste";
+"songs.added" = "Récents";
+"songs.most" = "Écoutés";
+
+"tracks.count.one" = "%ld morceau";
+"tracks.count.other" = "%ld morceaux";
+
+"language.title" = "Langue";
+"language.system" = "Automatique";
+"language.explain" = "Le français, l'espagnol et l'allemand sont des traductions automatiques non relues par des locuteurs natifs.";
+"language.restart.title" = "Redémarrage nécessaire";
+"language.restart.message" = "Fermez l'app depuis la barre multitâche puis rouvrez-la pour utiliser la nouvelle langue.";
+
+"settings.language" = "Langue";
+"settings.licenses" = "Licences";
+
+"about.version" = "%@ %@";
+"about.description" = "Client non officiel, uniquement musical, compatible avec Plex Media Server, pour iOS 6";
+"about.notAffiliated" = "Ni affilié à Plex, ni approuvé ou parrainé par Plex";
+"about.license" = "Logiciel libre : GPL-3.0-or-later avec une exception de liaison OpenSSL. Aucune garantie.";
+
+"licenses.gpl" = "Licence publique générale GNU v3";
+"licenses.exception" = "Exception de liaison OpenSSL";
+"licenses.thirdParty" = "Composants tiers";

@@ -1,0 +1,173 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 PLX6amp contributors */
+/* Italian. */
+
+"err.ok" = "ok";
+"err.url" = "Indirizzo non valido";
+"err.dns" = "Nome del server non risolto";
+"err.cleartext" = "Connessione in chiaro vietata fuori dalla rete locale";
+"err.connect" = "Server non raggiungibile";
+"err.tls" = "Errore nella connessione sicura";
+"err.verify" = "Certificato del server rifiutato. Controlla data e ora del dispositivo";
+"err.timeout" = "Il server non risponde";
+"err.cancel" = "Annullato";
+"err.proto" = "Risposta del server non valida";
+"err.truncated" = "La risposta si è interrotta";
+"err.io" = "Errore di rete";
+"err.generic" = "Qualcosa non ha funzionato";
+"err.auth" = "Accesso rifiutato: esci e accedi di nuovo";
+"err.network" = "Rete persa: riprendo appena torna";
+"err.memory" = "Memoria insufficiente per riprodurre";
+"err.audio" = "Uscita audio non disponibile (%d)";
+"err.track" = "Brano non riprodotto: %@";
+"err.track.http" = "Brano non riprodotto (errore del server %d)";
+
+"conn.trying" = "Cerco il server…";
+"conn.offline" = "Server non raggiungibile. Riprovo tra poco";
+"conn.connected" = "Connesso (%@)";
+
+"kind.locale" = "rete locale";
+"kind.locale in chiaro" = "rete locale, non cifrata";
+"kind.remota" = "accesso remoto";
+"kind.relay" = "relay";
+"kind.manuale" = "a mano, non cifrata";
+
+"menu.home" = "Home";
+"menu.search" = "Cerca";
+"menu.artists" = "Artisti";
+"menu.albums" = "Album";
+"menu.playlists" = "Playlist";
+"menu.now" = "In riproduzione";
+"menu.settings" = "Impostazioni";
+
+"home.added" = "Aggiunti di recente";
+"home.played" = "Ascoltati di recente";
+
+"tracks" = "Brani";
+
+"search.placeholder" = "Artisti, album, brani";
+"search.none" = "Nessun risultato";
+
+"loading" = "Carico…";
+
+"empty" = "Qui non c'è ancora niente";
+
+"tapRetry" = "Tocca per riprovare";
+
+"noServer" = "Nessun server scelto. Apri Impostazioni.";
+
+"noLibrary" = "Il server non ha librerie musicali";
+
+"play" = "Riproduci";
+
+"shuffle" = "Casuale";
+
+"cancel" = "Annulla";
+
+"close" = "Chiudi";
+
+"connect" = "Connetti";
+
+"queue.title" = "Coda";
+"queue.playNow" = "Riproduci ora";
+"queue.playNext" = "Riproduci dopo";
+"queue.add" = "Aggiungi in coda";
+
+"now.nothing" = "Niente in riproduzione";
+"now.hint" = "Scegli un brano dalla libreria";
+"now.buffering" = "In attesa della rete…";
+
+"format.original" = "%@ originale";
+"format.converted" = "%@ convertito in MP3 %d";
+
+"quality.original" = "Originale";
+
+"settings.server" = "Server";
+"settings.serverName" = "Nome";
+"settings.library" = "Libreria";
+"settings.change" = "Cambia server";
+"settings.quality" = "Qualità audio";
+"settings.home" = "A casa";
+"settings.away" = "Fuori casa";
+"settings.qualityNote" = "Vale dal brano successivo o dal prossimo salto.";
+"settings.covers" = "Copertine";
+"settings.limit" = "Spazio massimo";
+"settings.clear" = "Svuota la cache";
+"settings.about" = "Informazioni";
+"settings.diag" = "Diagnostica";
+"settings.account" = "Account";
+"settings.logout" = "Esci";
+"settings.forget" = "Dimentica il server";
+
+"data.title" = "Consumo dati";
+"data.message" = "L'originale fuori casa può consumare oltre 500 MB all'ora sulla rete mobile.";
+"data.use" = "Usa l'originale";
+
+"logout.title" = "Uscire?";
+"logout.message" = "Server, coda e copertine salvate vengono cancellati da questo dispositivo.";
+"logout.ok" = "Esci";
+
+"setup.title" = "Collega il server";
+"setup.account" = "Account";
+"setup.login" = "Accedi con un codice";
+"setup.askingPin" = "Chiedo il codice…";
+"setup.enterPin" = "Apri plex.tv/link su un altro dispositivo e scrivi il codice.";
+"setup.expired" = "Codice scaduto: riprova.";
+"setup.searching" = "Cerco i server…";
+"setup.search" = "Cerca di nuovo";
+"setup.servers" = "I tuoi server";
+"setup.tapServer" = "Tocca il server da usare.";
+"setup.noServers" = "Nessun server sull'account.";
+"setup.manualHeader" = "Senza ricerca";
+"setup.manual" = "Inserisci IP e porta";
+"setup.manualName" = "Server a mano";
+"setup.manualNote" = "Solo indirizzi della rete locale (es. 192.168.x.x). La connessione non è cifrata.";
+"setup.badAddress" = "Indirizzo non accettato";
+
+"ax.menu" = "Menu";
+"ax.down" = "Chiudi";
+"ax.queue" = "Coda";
+"ax.more" = "Altre azioni";
+"ax.prev" = "Precedente";
+"ax.play" = "Riproduci o pausa";
+"ax.next" = "Successivo";
+"ax.repeat" = "Ripeti";
+"ax.position" = "Posizione nel brano";
+
+"ok" = "OK";
+
+"menu.songs" = "Brani";
+
+"home.all" = "Vedi tutti";
+"home.most" = "Più ascoltati";
+"home.rediscover" = "Album da riscoprire";
+"home.random" = "Album a caso";
+"home.artists" = "Artisti";
+"home.shuffleAll" = "Riproduzione casuale di tutta la musica";
+
+"songs.random" = "Riproduci casuale";
+"songs.title" = "Titolo";
+"songs.artist" = "Artista";
+"songs.added" = "Recenti";
+"songs.most" = "Ascoltati";
+
+"tracks.count.one" = "%ld brano";
+"tracks.count.other" = "%ld brani";
+
+"language.title" = "Lingua";
+"language.system" = "Automatica";
+"language.explain" = "Francese, spagnolo e tedesco sono traduzioni automatiche non ancora riviste da madrelingua.";
+"language.restart.title" = "Serve il riavvio";
+"language.restart.message" = "Chiudi l'app dalla barra del multitasking e riaprila per usare la nuova lingua.";
+
+"settings.language" = "Lingua";
+"settings.licenses" = "Licenze";
+
+"about.version" = "%@ %@";
+"about.description" = "Client non ufficiale, solo per la musica, compatibile con Plex Media Server, per iOS 6";
+"about.notAffiliated" = "Non affiliato a Plex, né approvato o sponsorizzato da Plex";
+"about.license" = "Programma libero: GPL-3.0-or-later con eccezione per il collegamento con OpenSSL. Nessuna garanzia.";
+
+"licenses.gpl" = "GNU General Public License v3";
+"licenses.exception" = "Eccezione per OpenSSL";
+"licenses.thirdParty" = "Componenti di terzi";

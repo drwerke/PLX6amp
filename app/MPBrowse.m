@@ -1,0 +1,693 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PLX6amp contributors
+#import "MPBrowse.h"
+#import "MPConnection.h"
+#import "MPImages.h"
+#import "MPLanguage.h"
+#import "MPPlayback.h"
+#import "MPRow.h"
+#import "MPTheme.h"
+
+NSString *const MPShowNowPlayingNotification = @"MPShowNowPlaying";
+
+#define PAGE 100
+#define MAX_ALL 3000
+
+NSDictionary *MPItemFromMetadata(id m)
+{
+    NSString *type = MPStr(MPGet(m, @"type")), *key = MPStr(MPGet(m, @"ratingKey"));
+    if (!MPSafeKey(key)) return nil;
+    NSString *title = MPStr(MPGet(m, @"title")), *thumb = MPStr(MPGet(m, @"thumb"));
+    if (![thumb length]) thumb = MPStr(MPGet(m, @"composite"));
+    if (![thumb length]) thumb = MPStr(MPGet(m, @"parentThumb"));
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:type, @"type", key, @"k", title, @"t",
+                              thumb, @"thumb", nil];
+    if ([type isEqualToString:@"track"]) {
+        id media = [MPArray(MPGet(m, @"Media")) count] ? [MPGet(m, @"Media") objectAtIndex:0] : nil;
+        id part = [MPArray(MPGet(media, @"Part")) count] ? [MPGet(media, @"Part") objectAtIndex:0] : nil;
+        NSString *artist = MPStr(MPGet(m, @"originalTitle"));
+        if (![artist length]) artist = MPStr(MPGet(m, @"grandparentTitle"));
+        NSString *cont = MPStr(MPGet(media, @"container"));
+        if (![cont length]) cont = MPStr(MPGet(part, @"container"));
+        [d setObject:artist forKey:@"a"];
+        [d setObject:MPStr(MPGet(m, @"parentTitle")) forKey:@"al"];
+        [d setObject:MPStr(MPGet(part, @"key")) forKey:@"part"];
+        [d setObject:[MPStr(MPGet(media, @"audioCodec")) lowercaseString] forKey:@"codec"];
+        [d setObject:[cont lowercaseString] forKey:@"cont"];
+        [d setObject:[NSNumber numberWithInt:[MPStr(MPGet(media, @"bitrate")) intValue]] forKey:@"br"];
+        [d setObject:[NSNumber numberWithLongLong:[MPStr(MPGet(m, @"duration")) longLongValue]] forKey:@"dur"];
+        [d setObject:MPStr(MPGet(m, @"index")) forKey:@"idx"];
+    } else if ([type isEqualToString:@"album"]) {
+        NSString *year = MPStr(MPGet(m, @"year"));
+        [d setObject:MPStr(MPGet(m, @"parentTitle")) forKey:@"a"];
+        [d setObject:year forKey:@"year"];
+    } else if ([type isEqualToString:@"playlist"]) {
+        [d setObject:MPStr(MPGet(m, @"leafCount")) forKey:@"count"];
+    } else if (![type isEqualToString:@"artist"]) return nil;
+    return d;
+}
+
+// requests one page; the block runs on the main thread with the items (nil = error)
+void MPFetchPage(NSString *path, NSUInteger start, NSUInteger size,
+                        void (^done)(NSArray *items, NSArray *raw, long total, NSString *error))
+{
+    MPServer *srv = [MPConnection shared].server;
+    if (!srv) { done(nil, nil, 0, [MPConnection shared].status); return; }
+    NSString *url = [srv.base stringByAppendingString:path];
+    NSString *headers = [MPHeaders(srv.token) stringByAppendingFormat:
+                         @"X-Plex-Container-Start: %lu\r\nX-Plex-Container-Size: %lu\r\n", (unsigned long)start, (unsigned long)size];
+    MPRunNet(^{
+        NSString *error = nil;
+        int status = 0;
+        id json = MPRequest(@"server (library)", @"GET", url, headers, 0, &status, &error);
+        NSDictionary *mc = MPGet(json, @"MediaContainer");
+        NSArray *raw = MPArray(MPGet(mc, @"Metadata"));
+        NSMutableArray *items = [NSMutableArray array];
+        for (id m in raw) { NSDictionary *d = MPItemFromMetadata(m); if (d) [items addObject:d]; }
+        long total = [MPStr(MPGet(mc, @"totalSize")) intValue];
+        MPMain(^{
+            if (!json && !status) [[MPConnection shared] reconnect];
+            done(json ? items : nil, raw, total, error);
+        });
+    });
+}
+
+NSString *const MPAllTracksPath = @"/library/sections/{s}/all?type=10&sort=addedAt";
+
+static void MPAlert(NSString *message)
+{
+    [[[UIAlertView alloc] initWithTitle:message message:nil delegate:nil cancelButtonTitle:L(@"ok")
+                      otherButtonTitles:nil] show];
+}
+
+void MPStartRandom(NSString *path, BOOL endless, UIButton *button)
+{
+    if ([path rangeOfString:@"{s}"].location != NSNotFound) {
+        NSString *section = [MPConnection shared].section;
+        if (!section) { MPAlert([MPConnection shared].status); return; }
+        path = [path stringByReplacingOccurrencesOfString:@"{s}" withString:section];
+    }
+    button.enabled = NO;
+    [[MPPlayback shared] playRandom:path endless:endless done:^(NSString *error) {
+        button.enabled = YES;
+        if (error) MPAlert(error);
+        else [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
+    }];
+    // if something else is chosen meanwhile the block never runs: the button is enabled again anyway
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ button.enabled = YES; });
+}
+
+// all the tracks of an album, artist or playlist
+static void MPFetchTracks(NSDictionary *item, void (^done)(NSArray *tracks))
+{
+    NSString *type = [item objectForKey:@"type"], *k = [item objectForKey:@"k"];
+    NSString *path = [type isEqualToString:@"playlist"] ? [NSString stringWithFormat:@"/playlists/%@/items", k] :
+                     [NSString stringWithFormat:@"/library/metadata/%@/%@", k, [type isEqualToString:@"artist"] ? @"allLeaves" : @"children"];
+    MPFetchPage(path, 0, 1000, ^(NSArray *items, NSArray *raw, long total, NSString *error) {
+        NSMutableArray *tracks = [NSMutableArray array];
+        for (NSDictionary *d in items) if ([[d objectForKey:@"type"] isEqualToString:@"track"]) [tracks addObject:d];
+        done(tracks);
+    });
+}
+
+static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
+{
+    NSMutableArray *tracks = [NSMutableArray array];
+    int index = 0;
+    for (NSDictionary *d in items) {
+        if (![[d objectForKey:@"type"] isEqualToString:@"track"]) continue;
+        if (d == chosen) index = (int)[tracks count];
+        [tracks addObject:d];
+    }
+    [[MPPlayback shared] playTracks:tracks index:index];
+}
+
+@interface MPAlbumController : MPListController
+@property (nonatomic, strong) NSDictionary *item;
+@end
+
+@interface MPListController ()
+- (long)total;
+- (NSString *)resolvedPath;
+@end
+
+// albums of an artist, with shuffle over all their tracks
+@interface MPArtistController : MPListController
+@property (nonatomic, copy) NSString *key;
+@end
+
+#pragma mark - base
+
+@implementation MPTableController {
+    NSDictionary *_sheetItem;
+}
+
+- (NSArray *)itemsInSection:(NSInteger)section { return [NSArray array]; }
+- (void)connectionReady {}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    MPStyleTable(self.tableView);
+    self.tableView.rowHeight = 53;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserver:self selector:@selector(connectionChanged) name:MPConnectionChanged object:nil];
+    [nc addObserver:self.tableView selector:@selector(reloadData) name:MPPlaybackChanged object:nil];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPress:)];
+    [self.tableView addGestureRecognizer:lp];
+}
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if ([self isViewLoaded]) [[NSNotificationCenter defaultCenter] removeObserver:self.tableView];
+}
+
+- (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)o { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad || o == UIInterfaceOrientationPortrait; }
+- (void)connectionChanged { if ([MPConnection shared].server) [self connectionReady]; }
+
+- (NSDictionary *)itemAt:(NSIndexPath *)ip
+{
+    NSArray *a = [self itemsInSection:ip.section];
+    return ip.row < (NSInteger)[a count] ? [a objectAtIndex:ip.row] : nil;
+}
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [[self itemsInSection:s] count]; }
+
+- (BOOL)numberedRows { return NO; }
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip
+{
+    MPRow *row = [MPRow rowFor:tv];
+    NSDictionary *d = [self itemAt:ip];
+    NSString *type = [d objectForKey:@"type"], *sub = nil, *detail = nil, *thumb = [d objectForKey:@"thumb"], *number = nil;
+    NSString *icon = @"disc";
+    BOOL current = NO;
+    if ([type isEqualToString:@"track"]) {
+        sub = [d objectForKey:@"a"];
+        detail = MPDuration([[d objectForKey:@"dur"] longLongValue]);
+        current = [[[[MPPlayback shared] currentTrack] objectForKey:@"k"] isEqualToString:[d objectForKey:@"k"]];
+        if ([self numberedRows]) { number = [d objectForKey:@"idx"]; thumb = nil; }
+    } else if ([type isEqualToString:@"album"]) {
+        sub = [[d objectForKey:@"year"] length] ? [NSString stringWithFormat:@"%@ · %@", [d objectForKey:@"a"],
+                                                   [d objectForKey:@"year"]] : [d objectForKey:@"a"];
+    } else if ([type isEqualToString:@"artist"]) {
+        icon = @"artist";
+    } else if ([type isEqualToString:@"playlist"]) {
+        icon = @"playlist";
+        sub = MPPlural(@"tracks.count", [[d objectForKey:@"count"] intValue]);
+    }
+    [row setTitle:[d objectForKey:@"t"] subtitle:sub detail:detail thumb:thumb number:number placeholder:icon current:current];
+    if ([type isEqualToString:@"track"]) {
+        UIButton *b = (UIButton *)row.accessoryView;
+        if (!b) {
+            b = [UIButton buttonWithType:UIButtonTypeCustom];
+            b.frame = CGRectMake(0, 0, 38, 52);
+            [b setImage:MPIcon(@"more", 18, MPSubColor()) forState:UIControlStateNormal];
+            b.accessibilityLabel = L(@"ax.more");
+            [b addTarget:self action:@selector(more:event:) forControlEvents:UIControlEventTouchUpInside];
+            row.accessoryView = b;
+        }
+    } else row.accessoryView = nil;
+    return row;
+}
+
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip
+{
+    cell.backgroundColor = MPRowColor();
+}
+
+- (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s
+{
+    NSString *t = [self tableView:tv titleForHeaderInSection:s];
+    if (![t length]) return nil;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, tv.bounds.size.width, 26)];
+    v.backgroundColor = MPBackColor();
+    UILabel *l = MPLabel(CGRectMake(10, 0, v.bounds.size.width - 20, 26), 13, YES, MPAccentColor());
+    l.text = [t uppercaseString];
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [v addSubview:l];
+    return v;
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return nil; }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s
+{
+    return [[self tableView:tv titleForHeaderInSection:s] length] ? 26 : 0;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip
+{
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    NSDictionary *d = [self itemAt:ip];
+    if (d) [self open:d in:[self itemsInSection:ip.section]];
+}
+
+- (void)open:(NSDictionary *)d in:(NSArray *)items
+{
+    NSString *type = [d objectForKey:@"type"], *k = [d objectForKey:@"k"], *title = [d objectForKey:@"t"];
+    [self.view endEditing:YES];
+    if ([type isEqualToString:@"track"]) {
+        MPPlayFrom(items, d);
+        [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
+    } else if ([type isEqualToString:@"artist"]) {
+        MPArtistController *c = [[MPArtistController alloc] initWithPath:[NSString stringWithFormat:@"/library/metadata/%@/children", k]
+                                                                   title:title];
+        c.key = k;
+        [self.navigationController pushViewController:c animated:YES];
+    } else {
+        BOOL album = [type isEqualToString:@"album"];
+        MPListController *c = [[MPAlbumController alloc] initWithPath:album
+            ? [NSString stringWithFormat:@"/library/metadata/%@/children", k]
+            : [NSString stringWithFormat:@"/playlists/%@/items", k] title:title];
+        ((MPAlbumController *)c).item = d;
+        c.loadAll = YES;
+        c.numbered = album;
+        [self.navigationController pushViewController:c animated:YES];
+    }
+}
+
+- (void)showActions:(NSDictionary *)d
+{
+    if (!d) return;
+    _sheetItem = d;
+    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[d objectForKey:@"t"] delegate:self cancelButtonTitle:L(@"cancel")
+        destructiveButtonTitle:nil otherButtonTitles:L(@"queue.playNow"), L(@"queue.playNext"), L(@"queue.add"), nil];
+    s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
+    [s showInView:self.view.window.rootViewController.view];
+}
+
+- (void)more:(UIButton *)b event:(UIEvent *)e
+{
+    NSIndexPath *ip = [self.tableView indexPathForRowAtPoint:[[[e allTouches] anyObject] locationInView:self.tableView]];
+    if (ip) [self showActions:[self itemAt:ip]];
+}
+
+- (void)longPress:(UILongPressGestureRecognizer *)g
+{
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *ip = [self.tableView indexPathForRowAtPoint:[g locationInView:self.tableView]];
+    if (ip) [self showActions:[self itemAt:ip]];
+}
+
+- (void)actionSheet:(UIActionSheet *)s clickedButtonAtIndex:(NSInteger)i
+{
+    NSDictionary *d = _sheetItem;
+    _sheetItem = nil;
+    if (i == s.cancelButtonIndex || i < 0 || !d) return;
+    NSInteger what = i - s.firstOtherButtonIndex;
+    void (^apply)(NSArray *) = ^(NSArray *tracks) {
+        MPPlayback *p = [MPPlayback shared];
+        if (![tracks count]) return;
+        if (what == 1) [p playNext:tracks];
+        else if (what == 2) [p addToQueue:tracks];
+        else if (![[d objectForKey:@"type"] isEqualToString:@"track"] || p.currentItem < 0) [p playTracks:tracks index:0];
+        else {                                     // a single track: it is inserted and jumped to, the queue stays
+            [p playNext:tracks];
+            [p next];
+            [p resume];
+        }
+    };
+    if ([[d objectForKey:@"type"] isEqualToString:@"track"]) apply([NSArray arrayWithObject:d]);
+    else MPFetchTracks(d, apply);
+}
+@end
+
+#pragma mark - paginated list
+
+@implementation MPListController {
+    NSString *_path, *_error;
+    NSMutableArray *_items;
+    NSUInteger _offset;
+    BOOL _loading, _more;
+    long _total;
+    int _generation;
+    UIButton *_footer;
+    UIActivityIndicatorView *_spin;
+}
+
+- (id)initWithPath:(NSString *)path title:(NSString *)title
+{
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        _path = [path copy];
+        _items = [NSMutableArray array];
+        _more = YES;
+        self.title = title;
+    }
+    return self;
+}
+
+- (BOOL)numberedRows { return _numbered; }
+- (NSArray *)itemsInSection:(NSInteger)section { return _items; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 1; }
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    _footer = [UIButton buttonWithType:UIButtonTypeCustom];
+    _footer.frame = CGRectMake(0, 0, self.view.bounds.size.width, 60);
+    _footer.titleLabel.font = [UIFont systemFontOfSize:14];
+    _footer.titleLabel.numberOfLines = 2;
+    _footer.titleLabel.textAlignment = NSTextAlignmentCenter;
+    [_footer setTitleColor:MPSubColor() forState:UIControlStateNormal];
+    [_footer addTarget:self action:@selector(load) forControlEvents:UIControlEventTouchUpInside];
+    _spin = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleWhite];
+    _spin.center = CGPointMake(_footer.bounds.size.width / 2, 30);
+    _spin.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin;
+    [_footer addSubview:_spin];
+    self.tableView.tableFooterView = _footer;
+    [self load];
+}
+
+- (void)connectionReady { if (![_items count]) [self load]; }
+
+- (void)updateFooter
+{
+    NSString *t = @"";
+    if (_loading) [_spin startAnimating]; else [_spin stopAnimating];
+    if (!_loading) {
+        if (_error) t = [NSString stringWithFormat:@"%@\n%@", _error, L(@"tapRetry")];
+        else if (![_items count] && !_more) t = L(@"empty");
+    }
+    [_footer setTitle:t forState:UIControlStateNormal];
+}
+
+- (void)load
+{
+    if (_loading || !_more) return;
+    _loading = YES;
+    _error = nil;
+    [self updateFooter];
+    // "{s}" = music library in use, known only once connected
+    NSString *path = _path, *section = [MPConnection shared].section;
+    if ([path rangeOfString:@"{s}"].location != NSNotFound) {
+        if (!section) { [self page:nil count:0 total:0 error:[MPConnection shared].status generation:_generation]; return; }
+        path = [path stringByReplacingOccurrencesOfString:@"{s}" withString:section];
+    }
+    __weak MPListController *weak = self;
+    int gen = _generation;
+    MPFetchPage(path, _offset, PAGE, ^(NSArray *items, NSArray *raw, long total, NSString *error) {
+        MPListController *me = weak;
+        if (me) [me page:items count:[raw count] total:total error:error generation:gen];
+    });
+}
+
+- (void)page:(NSArray *)items count:(NSUInteger)count total:(long)total error:(NSString *)error generation:(int)gen
+{
+    if (gen != _generation) return;
+    _loading = NO;
+    if (!items) { _error = error ?: L(@"err.generic"); [self updateFooter]; return; }
+    [_items addObjectsFromArray:items];
+    _offset += count;
+    _total = total;
+    _more = count > 0 && (total > 0 ? (long)_offset < total : count == PAGE);
+    [self updateFooter];
+    [self.tableView reloadData];
+    [self itemsChanged];
+    if (_loadAll && _more && _offset < MAX_ALL) [self load];
+}
+
+- (void)itemsChanged {}
+
+- (long)total { return _total; }
+- (NSString *)resolvedPath
+{
+    NSString *section = [MPConnection shared].section;
+    return section ? [_path stringByReplacingOccurrencesOfString:@"{s}" withString:section] : _path;
+}
+
+- (void)resetPath:(NSString *)path
+{
+    _path = [path copy];
+    _generation++;
+    [_items removeAllObjects];
+    _offset = 0;
+    _total = 0;
+    _more = YES;
+    _loading = NO;
+    _error = nil;
+    [self.tableView reloadData];
+    [self load];
+}
+
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip
+{
+    [super tableView:tv willDisplayCell:cell forRowAtIndexPath:ip];
+    if (!_error && ip.row + 20 >= (NSInteger)[_items count]) [self performSelector:@selector(load) withObject:nil afterDelay:0];
+}
+@end
+
+#pragma mark - albums and playlists
+
+@implementation MPAlbumController {
+    UIImageView *_cover;
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    BOOL album = [[_item objectForKey:@"type"] isEqualToString:@"album"];
+    CGFloat w = self.view.bounds.size.width;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 178)];
+    h.backgroundColor = MPBackColor();
+    _cover = [[UIImageView alloc] initWithFrame:CGRectMake(10, 10, 110, 110)];
+    _cover.backgroundColor = MPRowColor();
+    [h addSubview:_cover];
+    UILabel *title = MPLabel(CGRectMake(130, 12, w - 140, 58), 17, YES, MPTextColor());
+    title.numberOfLines = 3;
+    title.text = [_item objectForKey:@"t"];
+    title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [h addSubview:title];
+    UILabel *sub = MPLabel(CGRectMake(130, 74, w - 140, 42), 13, NO, MPSubColor());
+    sub.numberOfLines = 2;
+    sub.text = album ? [NSString stringWithFormat:@"%@\n%@", [_item objectForKey:@"a"] ?: @"", [_item objectForKey:@"year"] ?: @""]
+                     : MPPlural(@"tracks.count", [[_item objectForKey:@"count"] intValue]);
+    sub.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [h addSubview:sub];
+    UIButton *play = MPBigButton(L(@"play"), YES), *shuffle = MPBigButton(L(@"shuffle"), NO);
+    play.frame = CGRectMake(10, 130, (w - 30) / 2, 38);
+    shuffle.frame = CGRectMake(20 + (w - 30) / 2, 130, (w - 30) / 2, 38);
+    play.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin;
+    shuffle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+    [play addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
+    [shuffle addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
+    [h addSubview:play];
+    [h addSubview:shuffle];
+    self.tableView.tableHeaderView = h;
+    __weak MPAlbumController *weak = self;
+    [[MPImages shared] load:[_item objectForKey:@"thumb"] points:110 done:^(UIImage *img) {
+        MPAlbumController *me = weak;
+        if (me) me->_cover.image = img;
+    }];
+}
+
+- (NSArray *)tracks
+{
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSDictionary *d in [self itemsInSection:0]) if ([[d objectForKey:@"type"] isEqualToString:@"track"]) [a addObject:d];
+    return a;
+}
+
+- (void)playAll
+{
+    NSArray *t = [self tracks];
+    if (![t count]) return;
+    if ([MPPlayback shared].shuffle) [[MPPlayback shared] toggleShuffle];
+    [[MPPlayback shared] playTracks:t index:0];
+    [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
+}
+
+- (void)shuffleAll
+{
+    NSArray *t = [self tracks];
+    if (![t count]) return;
+    [[MPPlayback shared] playShuffled:t];
+    [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
+}
+@end
+
+#pragma mark - artist
+
+@implementation MPArtistController
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    CGFloat w = self.view.bounds.size.width;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 56)];
+    h.backgroundColor = MPBackColor();
+    UIButton *b = MPBigButton(L(@"shuffle"), YES);
+    b.frame = CGRectMake(10, 9, w - 20, 38);
+    b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [b addTarget:self action:@selector(random:) forControlEvents:UIControlEventTouchUpInside];
+    [h addSubview:b];
+    self.tableView.tableHeaderView = h;
+}
+
+- (void)random:(UIButton *)b
+{
+    MPStartRandom([NSString stringWithFormat:@"/library/metadata/%@/allLeaves", _key], NO, b);
+}
+@end
+
+#pragma mark - songs
+
+#define QUEUE_FIRST 8      // queued at once; the rest arrives along the way
+
+@implementation MPSongsController {
+    UISegmentedControl *_sort;
+}
+
+static NSString *MPSongsPath(NSInteger sort)
+{
+    NSArray *s = [NSArray arrayWithObjects:@"titleSort", @"artist.titleSort,album.titleSort,index", @"addedAt:desc",
+                  @"viewCount:desc", nil];
+    return [@"/library/sections/{s}/all?type=10&sort=" stringByAppendingString:[s objectAtIndex:sort]];
+}
+
+- (id)init
+{
+    NSInteger sort = [[NSUserDefaults standardUserDefaults] integerForKey:@"songSort"];
+    return [super initWithPath:MPSongsPath(sort >= 0 && sort < 4 ? sort : 0) title:L(@"menu.songs")];
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    CGFloat w = self.view.bounds.size.width;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 96)];
+    h.backgroundColor = MPBackColor();
+    UIButton *b = MPBigButton(L(@"songs.random"), YES);
+    b.frame = CGRectMake(10, 9, w - 20, 38);
+    b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [b addTarget:self action:@selector(random:) forControlEvents:UIControlEventTouchUpInside];
+    [h addSubview:b];
+    _sort = [[UISegmentedControl alloc] initWithItems:[NSArray arrayWithObjects:L(@"songs.title"), L(@"songs.artist"),
+                                                       L(@"songs.added"), L(@"songs.most"), nil]];
+    _sort.segmentedControlStyle = UISegmentedControlStyleBar;
+    _sort.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
+    [_sort setTitleTextAttributes:[NSDictionary dictionaryWithObject:[UIFont boldSystemFontOfSize:11] forKey:UITextAttributeFont]
+                         forState:UIControlStateNormal];
+    _sort.frame = CGRectMake(10, 56, w - 20, 30);
+    _sort.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    NSInteger sort = [[NSUserDefaults standardUserDefaults] integerForKey:@"songSort"];
+    _sort.selectedSegmentIndex = sort >= 0 && sort < 4 ? sort : 0;
+    [_sort addTarget:self action:@selector(sortChanged) forControlEvents:UIControlEventValueChanged];
+    [h addSubview:_sort];
+    self.tableView.tableHeaderView = h;
+}
+
+- (void)sortChanged
+{
+    [[NSUserDefaults standardUserDefaults] setInteger:_sort.selectedSegmentIndex forKey:@"songSort"];
+    [self resetPath:MPSongsPath(_sort.selectedSegmentIndex)];
+}
+
+- (void)random:(UIButton *)b { MPStartRandom(MPAllTracksPath, YES, b); }
+
+- (void)open:(NSDictionary *)d in:(NSArray *)items
+{
+    NSUInteger at = [items indexOfObjectIdenticalTo:d];
+    if (at == NSNotFound) return;
+    NSArray *first = [items subarrayWithRange:NSMakeRange(at, MIN((NSUInteger)QUEUE_FIRST, [items count] - at))];
+    [[MPPlayback shared] playTracks:first index:0 continuing:[self resolvedPath]
+                                 at:(long)(at + [first count]) total:[self total]];
+    [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
+}
+@end
+
+#pragma mark - search
+
+@implementation MPSearchController {
+    NSArray *_sections[3];
+    UISearchBar *_bar;
+    UILabel *_footer;
+    int _generation;
+}
+
+- (id)init
+{
+    if ((self = [super initWithStyle:UITableViewStylePlain])) {
+        self.title = L(@"menu.search");
+        for (int i = 0; i < 3; i++) _sections[i] = [NSArray array];
+    }
+    return self;
+}
+
+- (void)viewDidLoad
+{
+    [super viewDidLoad];
+    _bar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, self.view.bounds.size.width, 44)];
+    _bar.delegate = self;
+    _bar.placeholder = L(@"search.placeholder");
+    _bar.autocorrectionType = UITextAutocorrectionTypeNo;
+    self.tableView.tableHeaderView = _bar;
+    _footer = MPLabel(CGRectMake(0, 0, self.view.bounds.size.width, 80), 14, NO, MPSubColor());
+    _footer.numberOfLines = 0;
+    _footer.textAlignment = NSTextAlignmentCenter;
+    self.tableView.tableFooterView = _footer;
+}
+
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; if (![[_bar text] length]) [_bar becomeFirstResponder]; }
+- (void)scrollViewWillBeginDragging:(UIScrollView *)s { [_bar resignFirstResponder]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)b { [b resignFirstResponder]; }
+
+- (void)searchBar:(UISearchBar *)b textDidChange:(NSString *)text
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(search) object:nil];
+    _generation++;
+    [self performSelector:@selector(search) withObject:nil afterDelay:0.5];
+}
+
+- (void)search
+{
+    NSString *q = [_bar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    MPConnection *c = [MPConnection shared];
+    MPServer *srv = c.server;
+    int gen = ++_generation;
+    if ([q length] < 2 || !srv) {
+        for (int i = 0; i < 3; i++) _sections[i] = [NSArray array];
+        _footer.text = srv ? @"" : c.status;
+        [self.tableView reloadData];
+        return;
+    }
+    _footer.text = L(@"loading");
+    NSString *url = [NSString stringWithFormat:@"%@/hubs/search?query=%@&limit=20%@", srv.base, MPEscape(q),
+                     c.section ? [@"&sectionId=" stringByAppendingString:c.section] : @""];
+    NSString *headers = MPHeaders(srv.token);
+    __weak MPSearchController *weak = self;
+    MPRunNet(^{
+        NSString *error = nil;
+        id json = MPRequest(@"server (search)", @"GET", url, headers, 0, NULL, &error);
+        NSMutableArray *found = [NSMutableArray arrayWithObjects:[NSMutableArray array], [NSMutableArray array],
+                                 [NSMutableArray array], nil];
+        for (id hub in MPArray(MPGet(MPGet(json, @"MediaContainer"), @"Hub")))
+            for (id m in MPArray(MPGet(hub, @"Metadata"))) {
+                NSDictionary *d = MPItemFromMetadata(m);
+                NSString *type = [d objectForKey:@"type"];
+                int k = [type isEqualToString:@"artist"] ? 0 : [type isEqualToString:@"album"] ? 1 :
+                        [type isEqualToString:@"track"] ? 2 : -1;
+                if (k >= 0) [[found objectAtIndex:k] addObject:d];
+            }
+        MPMain(^{
+            MPSearchController *me = weak;
+            if (me) [me results:json ? found : nil error:error generation:gen];
+        });
+    });
+}
+
+- (void)results:(NSArray *)found error:(NSString *)error generation:(int)gen
+{
+    if (gen != _generation) return;
+    NSUInteger n = 0;
+    for (int i = 0; i < 3; i++) { _sections[i] = found ? [found objectAtIndex:i] : [NSArray array]; n += [_sections[i] count]; }
+    _footer.text = !found ? error : n ? @"" : L(@"search.none");
+    [self.tableView reloadData];
+}
+
+- (NSArray *)itemsInSection:(NSInteger)s { return _sections[s]; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 3; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s
+{
+    return [_sections[s] count] ? L(s == 0 ? @"menu.artists" : s == 1 ? @"menu.albums" : @"tracks") : nil;
+}
+@end

@@ -1,0 +1,923 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 PLX6amp contributors
+#import "MPPlayback.h"
+#import "MPBrowse.h"
+#import "MPConnection.h"
+#import "MPImages.h"
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
+#include "mp_flac.h"
+#include "mp_ios.h"
+#include "mp_queue.h"
+#include "mp_shuffle.h"
+
+NSString *const MPPlaybackChanged = @"MPPlaybackChanged";
+NSString *const MPQueueChanged = @"MPQueueChanged";
+
+static int MPResolveC(void *ctx, int item, long long startMs, int attempt, mp_track *out, int *cancel);
+static int MPNextC(void *ctx, int item);
+
+static int MPQualityFor(MPServer *s)     // 0 = original, otherwise MP3 kbps
+{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    return (int)[d integerForKey:s.atHome ? @"qualityHome" : @"qualityAway"];
+}
+
+// Format of a track: direct if the decoder can handle it and the chosen quality allows it.
+static const mp_codec *MPDirectCodec(NSDictionary *t, int kbps)
+{
+    NSString *codec = [t objectForKey:@"codec"], *cont = [t objectForKey:@"cont"];
+    int br = [[t objectForKey:@"br"] intValue];
+    if (![[t objectForKey:@"part"] hasPrefix:@"/"]) return NULL;
+    if ([codec isEqualToString:@"flac"]) return !kbps && [cont isEqualToString:@"flac"] ? &mp_codec_flac : NULL;
+    if (kbps && (br <= 0 || br > kbps)) return NULL;
+    if ([codec isEqualToString:@"mp3"]) return &mp_codec_mp3;
+    if ([codec isEqualToString:@"aac"])
+        return [cont isEqualToString:@"aac"] ? &mp_codec_aac :
+               [cont isEqualToString:@"mp4"] || [cont isEqualToString:@"m4a"] ? &mp_codec_m4a : NULL;
+    return NULL;
+}
+
+#define HISTORY 50      // past tracks kept in the queue while it is being refilled
+
+// element `index` of a server list: one request for one track. Call from a network thread.
+// NO = no answer; *track can stay nil (index past the end, invalid element)
+static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDictionary **track, long *total)
+{
+    NSString *h = [headers stringByAppendingFormat:@"X-Plex-Container-Start: %u\r\nX-Plex-Container-Size: 1\r\n", index];
+    int status = 0;
+    id json = MPRequest(@"server (shuffle)", @"GET", url, h, 0, &status, NULL);
+    NSDictionary *mc = MPGet(json, @"MediaContainer");
+    *track = nil;
+    if (!mc) return NO;
+    NSArray *m = MPArray(MPGet(mc, @"Metadata"));
+    long n = [MPStr(MPGet(mc, @"totalSize")) intValue];
+    if (n <= 0) n = [m count];
+    if (total) *total = n;
+    // a server that ignores pagination sends everything: pick the right element
+    id one = [m count] > 1 ? (index < [m count] ? [m objectAtIndex:index] : nil) : [m lastObject];
+    NSDictionary *d = one ? MPItemFromMetadata(one) : nil;
+    if ([[d objectForKey:@"type"] isEqualToString:@"track"]) *track = d;
+    return YES;
+}
+
+@implementation MPPlayback {
+    mp_player *_player;
+    mp_queue *_q;
+    NSLock *_lock;                  // protects _q, _tracks and _server: never hold it while calling mp_player_*
+    NSMutableDictionary *_tracks;
+    MPServer *_server;
+    NSString *_session, *_base;
+    NSTimer *_timer;
+    long long _pos, _lastPos;
+    int _ticks, _retries;
+    uint32_t _loggedErrors, _loggedUnder;
+    BOOL _loaded, _interrupted, _wantResume;
+    UIImage *_art;
+    NSString *_artThumb;
+    UIBackgroundTaskIdentifier _task;
+    mp_shuffle _sh;                 // refilling of the queue from a server list (main thread only)
+    NSString *_src, *_srcMachine;   // path of the list (nil = ordinary queue) and server it belongs to
+    BOOL _endless, _filling, _starved;
+    int _srcGen;
+    CFAbsoluteTime _retryAt;
+}
+
++ (MPPlayback *)shared
+{
+    static MPPlayback *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [MPPlayback new]; });
+    return s;
+}
+
+- (id)init
+{
+    if ((self = [super init])) {
+        _lock = [NSLock new];
+        _q = mp_queue_new(arc4random());
+        _tracks = [NSMutableDictionary dictionary];
+        _session = [[NSUUID UUID] UUIDString];
+        _currentItem = -1;
+        _task = UIBackgroundTaskInvalid;
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
+        [nc addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
+        [nc addObserver:self selector:@selector(connectionChanged) name:MPConnectionChanged object:nil];
+        [self restore];
+    }
+    return self;
+}
+
+#pragma mark - decoding thread
+
+- (int)resolveItem:(int)item start:(long long)startMs attempt:(int)attempt into:(mp_track *)out cancel:(int *)cancel
+{
+    [_lock lock];
+    NSDictionary *t = [_tracks objectForKey:[NSNumber numberWithInt:item]];
+    MPServer *srv = _server;
+    [_lock unlock];
+    if (!srv) return -2;
+    if (!t) return -1;
+    NSString *key = [t objectForKey:@"k"], *url, *headers = MPHeaders(srv.token);
+    int kbps = MPQualityFor(srv);
+    const mp_codec *direct = attempt ? NULL : MPDirectCodec(t, kbps);
+    out->duration_ms = [[t objectForKey:@"dur"] longLongValue];
+    if (direct && startMs > 0 && !direct->seek) direct = NULL;    // seeking is done by asking the server
+    if (direct) {
+        url = [srv.base stringByAppendingString:[t objectForKey:@"part"]];
+        out->codec = direct;
+        out->fallback = 1;
+    } else {
+        if (!kbps) kbps = 320;
+        out->codec = &mp_codec_mp3;
+        out->at_offset = 1;
+        // Query of /music/:/transcode/universal/{decision,start}, in the order in which the API specification lists them.
+        // The profile directive follows the "Profile Augmentations" grammar; the server needs Platform=Generic for it.
+        NSString *profile = @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
+        NSArray *params = [NSArray arrayWithObjects:
+            @"directPlay", @"0",
+            @"directStream", @"0",
+            @"hasMDE", @"1",
+            @"mediaIndex", @"0",
+            @"musicBitrate", [NSString stringWithFormat:@"%d", kbps],
+            @"partIndex", @"0",
+            @"path", [@"/library/metadata/" stringByAppendingString:key],
+            @"protocol", @"http",
+            @"X-Plex-Client-Identifier", MPClientId(),
+            @"X-Plex-Client-Profile-Extra", profile,
+            @"X-Plex-Platform", @"Generic",
+            @"X-Plex-Product", MPAppName(),
+            @"X-Plex-Session-Identifier", _session,
+            @"session", [[NSUUID UUID] UUIDString], nil];
+        NSMutableArray *pairs = [NSMutableArray array];
+        for (NSUInteger i = 0; i + 1 < [params count]; i += 2)
+            [pairs addObject:[NSString stringWithFormat:@"%@=%@", [params objectAtIndex:i], MPEscape([params objectAtIndex:i + 1])]];
+        NSString *query = [pairs componentsJoinedByString:@"&"];
+        if (startMs >= 1000) query = [query stringByAppendingFormat:@"&offset=%lld", startMs / 1000];
+        // the usual headers say Platform=iOS: transcoding needs Generic
+        headers = [headers stringByReplacingOccurrencesOfString:@"X-Plex-Platform: iOS" withString:@"X-Plex-Platform: Generic"];
+        int status = 0;
+        id json = MPRequestCancel(@"server (decision)", @"GET",
+            [NSString stringWithFormat:@"%@/music/:/transcode/universal/decision?%@", srv.base, query], headers, cancel, &status);
+        NSDictionary *mc = MPGet(json, @"MediaContainer");
+        if (!mc) return status ? -1 : -2;
+        int general = [MPStr(MPGet(mc, @"generalDecisionCode")) intValue], tc = [MPStr(MPGet(mc, @"transcodeDecisionCode")) intValue];
+        if (general >= 2000 || tc >= 2000) {
+            MPDiag(@"decision refused: general %d, transcode %d", general, tc);
+            return -1;
+        }
+        url = [NSString stringWithFormat:@"%@/music/:/transcode/universal/start.mp3?%@", srv.base, query];
+    }
+    if ([url lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->url ||
+        [headers lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->headers) return -1;
+    strlcpy(out->url, [url UTF8String], sizeof out->url);
+    strlcpy(out->headers, [headers UTF8String], sizeof out->headers);
+    MPDiag(@"opening track: %@ (original %@), from %lld s", direct ? @"direct" : [NSString stringWithFormat:@"MP3 %d", kbps],
+           [t objectForKey:@"codec"], startMs / 1000);
+    return 1;
+}
+
+- (int)nextItemAfter:(int)item
+{
+    [_lock lock];
+    int n = mp_queue_next(_q, item, 0);
+    [_lock unlock];
+    return n;
+}
+
+static int MPResolveC(void *ctx, int item, long long startMs, int attempt, mp_track *out, int *cancel)
+{
+    @autoreleasepool { return [(__bridge MPPlayback *)ctx resolveItem:item start:startMs attempt:attempt into:out cancel:cancel]; }
+}
+
+static int MPNextC(void *ctx, int item)
+{
+    @autoreleasepool { return [(__bridge MPPlayback *)ctx nextItemAfter:item]; }
+}
+
+#pragma mark - state
+
+- (BOOL)shuffle { [_lock lock]; int v = mp_queue_shuffle(_q); [_lock unlock]; return v; }
+- (int)repeatMode { [_lock lock]; int v = mp_queue_repeat(_q); [_lock unlock]; return v; }
+
+- (NSArray *)queueItems
+{
+    [_lock lock];
+    int n = mp_queue_count(_q);
+    NSMutableArray *a = [NSMutableArray arrayWithCapacity:n];
+    for (int i = 0; i < n; i++) [a addObject:[NSNumber numberWithInt:mp_queue_at(_q, i)]];
+    [_lock unlock];
+    return a;
+}
+
+- (NSDictionary *)trackForItem:(int)item
+{
+    [_lock lock];
+    NSDictionary *t = [_tracks objectForKey:[NSNumber numberWithInt:item]];
+    [_lock unlock];
+    return t;
+}
+
+- (NSDictionary *)currentTrack { return _currentItem < 0 ? nil : [self trackForItem:_currentItem]; }
+
+- (mp_status)engineStatus
+{
+    mp_status s;
+    memset(&s, 0, sizeof s);
+    s.item = -1;
+    if (_player) mp_player_status(_player, &s);
+    return s;
+}
+
+- (long long)positionMs
+{
+    if (!_loaded) return _pos;
+    mp_status s = [self engineStatus];
+    return s.item == _currentItem ? s.position_ms : _pos;
+}
+
+- (BOOL)buffering { return _playing && _loaded && [self engineStatus].buffering; }
+
+- (NSString *)formatText
+{
+    NSDictionary *t = [self currentTrack];
+    if (!t) return @"";
+    MPServer *srv = [MPConnection shared].server;
+    int kbps = MPQualityFor(srv);
+    NSString *codec = [[t objectForKey:@"codec"] uppercaseString];
+    if (srv && !MPDirectCodec(t, kbps)) return [NSString stringWithFormat:L(@"format.converted"), codec, kbps ?: 320];
+    return [NSString stringWithFormat:L(@"format.original"), codec];
+}
+
+- (NSString *)statsText
+{
+    mp_status s = [self engineStatus];
+    double cpu = s.audio_us > 0 ? 100.0 * s.cpu_us / s.audio_us : 0;
+    return [NSString stringWithFormat:@"decoder CPU %.1f%%, RAM %.1f MB, buffer %.1f s, underruns %u, resumes %u, "
+            "track errors %u", cpu, MPResidentMB(), s.buffered_ms / 1000.0, s.underruns, s.resumes, s.track_errors];
+}
+
+#pragma mark - starting the engine
+
+- (void)fail:(NSString *)why
+{
+    _lastError = why;
+    MPDiag(@"playback: %@", why);
+}
+
+- (BOOL)startAudio
+{
+    NSError *e = nil;
+    AVAudioSession *s = [AVAudioSession sharedInstance];
+    if (![s setCategory:AVAudioSessionCategoryPlayback error:&e] || ![s setActive:YES error:&e]) {
+        [self fail:[NSString stringWithFormat:L(@"err.audio"), (int)[e code]]];
+        return NO;
+    }
+    int st = mp_audio_start(_player);
+    if (st) { [self fail:[NSString stringWithFormat:L(@"err.audio"), st]]; return NO; }
+    return YES;
+}
+
+// without audio iOS suspends the app within seconds: while waiting for the network ask for time (10 minutes at most)
+- (void)holdAwake:(BOOL)on
+{
+    UIApplication *app = [UIApplication sharedApplication];
+    if (on && _task == UIBackgroundTaskInvalid)
+        _task = [app beginBackgroundTaskWithExpirationHandler:^{ [self holdAwake:NO]; }];
+    else if (!on && _task != UIBackgroundTaskInvalid) {
+        [app endBackgroundTask:_task];
+        _task = UIBackgroundTaskInvalid;
+    }
+}
+
+- (void)stopEngine
+{
+    mp_audio_stop();
+    if (_player) mp_player_stop(_player);
+    _loaded = NO;
+}
+
+// starts item `item` at time `ms`; if play is NO it only becomes the current one
+- (void)load:(int)item at:(long long)ms play:(BOOL)play
+{
+    mp_audio_stop();
+    if (_player) mp_player_stop(_player);
+    _currentItem = item;
+    _pos = _lastPos = ms;
+    _loaded = NO;
+    _lastError = nil;
+    _wantResume = NO;
+    MPServer *srv = [MPConnection shared].server;
+    [_lock lock]; _server = srv; [_lock unlock];
+    _base = srv.base;
+    if (!play || item < 0) {
+        _playing = NO;
+    } else if (!srv) {                       // it will start as soon as connected
+        _playing = NO;
+        _wantResume = YES;
+        [self fail:L(@"conn.offline")];
+        [[MPConnection shared] reconnect];
+    } else {
+        // ring of 2^21 samples = 4 MB, about 23 s; playback resumes after 2 s of buffer
+        if (!_player) _player = mp_player_new(MPNetCfg(), MPResolveC, MPNextC, (__bridge void *)self, 1u << 21, 2000);
+        _loggedErrors = 0; _loggedUnder = 0;
+        if (!_player || !mp_player_start(_player, item, ms)) { [self fail:L(@"err.memory")]; _playing = NO; }
+        else { _loaded = YES; _playing = [self startAudio]; }
+    }
+    if (_playing || !_wantResume) [self holdAwake:NO];
+    if (!_timer) {
+        _timer = [NSTimer timerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+    }
+    [self publish];
+    [self saveState];
+}
+
+#pragma mark - queue
+
+- (void)storeTracks:(NSArray *)tracks ids:(const int *)ids
+{
+    for (NSUInteger i = 0; i < [tracks count]; i++)
+        [_tracks setObject:[tracks objectAtIndex:i] forKey:[NSNumber numberWithInt:ids[i]]];
+}
+
+- (void)playTracks:(NSArray *)tracks index:(int)index
+{
+    if (![tracks count]) return;
+    [self dropSource];
+    [self replaceQueue:tracks index:index];
+}
+
+- (void)replaceQueue:(NSArray *)tracks index:(int)index
+{
+    int n = (int)[tracks count];
+    if (!n) return;
+    [self timeline:@"stopped"];
+    [self stopEngine];
+    int *ids = malloc(n * sizeof *ids);
+    [_lock lock];
+    int start = mp_queue_set(_q, n, index, ids);
+    if (start >= 0) { [_tracks removeAllObjects]; [self storeTracks:tracks ids:ids]; }
+    [_lock unlock];
+    free(ids);
+    if (start < 0) return;
+    [self queueChanged:NO];
+    [self load:start at:0 play:YES];
+}
+
+- (void)playShuffled:(NSArray *)tracks
+{
+    if (![tracks count]) return;
+    [_lock lock]; mp_queue_set_shuffle(_q, 1, -1); [_lock unlock];
+    [self playTracks:tracks index:(int)arc4random_uniform((uint32_t)[tracks count])];
+}
+
+- (void)insert:(NSArray *)tracks next:(BOOL)next
+{
+    int n = (int)[tracks count];
+    if (!n) return;
+    if (_currentItem < 0) { [self playTracks:tracks index:0]; return; }
+    int *ids = malloc(n * sizeof *ids);
+    [_lock lock];
+    if (next ? mp_queue_insert(_q, _currentItem, n, ids) : mp_queue_append(_q, n, ids)) [self storeTracks:tracks ids:ids];
+    [_lock unlock];
+    free(ids);
+    [self queueChanged:YES];
+}
+
+- (void)playNext:(NSArray *)tracks { [self insert:tracks next:YES]; }
+- (void)addToQueue:(NSArray *)tracks { [self insert:tracks next:NO]; }
+
+- (void)queueChanged:(BOOL)reschedule
+{
+    if (reschedule && _loaded) mp_player_reschedule(_player);
+    [self saveQueue];
+    [[NSNotificationCenter defaultCenter] postNotificationName:MPQueueChanged object:nil];
+}
+
+- (void)jumpTo:(int)item
+{
+    [self timeline:@"stopped"];
+    [self load:item at:0 play:YES];
+}
+
+- (void)removeItem:(int)item
+{
+    int follow = -1;
+    BOOL current = item == _currentItem, play = _playing;
+    if (current) {
+        [self timeline:@"stopped"];
+        [self stopEngine];
+    }
+    [_lock lock];
+    if (current) {
+        follow = mp_queue_next(_q, item, 1);
+        if (follow == item) follow = -1;
+        if (follow < 0) follow = mp_queue_prev(_q, item);
+        if (follow == item) follow = -1;
+    }
+    mp_queue_remove(_q, item);
+    [_tracks removeObjectForKey:[NSNumber numberWithInt:item]];
+    [_lock unlock];
+    [self queueChanged:!current];
+    if (current) [self load:follow at:0 play:play && follow >= 0];
+}
+
+- (void)moveFrom:(int)from to:(int)to
+{
+    [_lock lock]; mp_queue_move(_q, from, to); [_lock unlock];
+    [self queueChanged:YES];
+}
+
+- (void)toggleShuffle
+{
+    [_lock lock]; mp_queue_set_shuffle(_q, !mp_queue_shuffle(_q), _currentItem); [_lock unlock];
+    [self queueChanged:YES];
+}
+
+- (void)cycleRepeat
+{
+    [_lock lock]; mp_queue_set_repeat(_q, (mp_queue_repeat(_q) + 1) % 3); [_lock unlock];
+    [self queueChanged:YES];
+}
+
+- (void)clear
+{
+    [self stopEngine];
+    [_lock lock];
+    mp_queue_free(_q);
+    _q = mp_queue_new(arc4random());
+    [_tracks removeAllObjects];
+    _server = nil;
+    [_lock unlock];
+    _currentItem = -1; _pos = 0; _playing = NO; _wantResume = NO; _lastError = nil;
+    [self dropSource];
+    [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
+    [self queueChanged:NO];
+    [self publish];
+}
+
+#pragma mark - library-wide shuffle, Songs list
+
+- (void)dropSource
+{
+    _srcGen++;
+    _src = nil;
+    _filling = _starved = NO;
+    _retryAt = 0;
+    [[NSFileManager defaultManager] removeItemAtPath:[self sourcePath] error:NULL];
+}
+
+- (NSString *)sourcePath
+{
+    return [[[self queuePath] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"shuffle.plist"];
+}
+
+- (void)saveSource
+{
+    if (!_src) return;
+    NSMutableArray *retry = [NSMutableArray array];
+    for (int i = 0; i < _sh.nretry; i++) [retry addObject:[NSNumber numberWithUnsignedInt:_sh.retry[i]]];
+    for (int i = 0; i < _sh.nfly; i++) [retry addObject:[NSNumber numberWithUnsignedInt:_sh.fly[i]]];
+    NSDictionary *d = [NSDictionary dictionaryWithObjectsAndKeys:_src, @"path",
+        [NSNumber numberWithBool:_endless], @"endless", [NSNumber numberWithBool:_sh.linear], @"linear",
+        [NSNumber numberWithUnsignedInt:_sh.lo], @"lo", [NSNumber numberWithUnsignedInt:_sh.hi], @"hi",
+        [NSNumber numberWithUnsignedInt:_sh.total], @"total", [NSNumber numberWithUnsignedInt:_sh.cursor], @"cursor",
+        [NSNumber numberWithUnsignedLongLong:_sh.seed], @"seed", retry, @"retry",
+        [[MPConnection shared].record objectForKey:@"machine"] ?: @"", @"machine", nil];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    [data writeToFile:[self sourcePath] atomically:YES];
+}
+
+- (void)restoreSource
+{
+    NSData *data = [NSData dataWithContentsOfFile:[self sourcePath]];
+    id d = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+    NSString *path = MPStr(MPGet(d, @"path"));
+    if (![path hasPrefix:@"/library/"]) return;
+    if (![MPStr(MPGet(d, @"machine")) isEqualToString:[[MPConnection shared].record objectForKey:@"machine"] ?: @""]) return;
+    mp_shuffle_init(&_sh, [MPGet(d, @"total") unsignedIntValue], [MPGet(d, @"seed") unsignedLongLongValue],
+                    [MPGet(d, @"linear") boolValue], 0);
+    _sh.lo = [MPGet(d, @"lo") unsignedIntValue];
+    _sh.hi = [MPGet(d, @"hi") unsignedIntValue];
+    _sh.cursor = [MPGet(d, @"cursor") unsignedIntValue];
+    for (NSNumber *n in MPArray(MPGet(d, @"retry")))
+        if (_sh.nretry < MP_SH_PENDING) _sh.retry[_sh.nretry++] = [n unsignedIntValue];
+    _endless = [MPGet(d, @"endless") boolValue];
+    _src = path;
+    _srcMachine = [[MPConnection shared].record objectForKey:@"machine"] ?: @"";
+}
+
+- (int)itemsAhead
+{
+    [_lock lock];
+    int pos = mp_queue_pos(_q, _currentItem), ahead = pos < 0 ? -1 : mp_queue_count(_q) - 1 - pos;
+    [_lock unlock];
+    return ahead;
+}
+
+// asks the server for the next tracks, 4 at a time; called by the timer (also with the screen locked) and at start
+- (void)fill
+{
+    MPServer *srv = [MPConnection shared].server;
+    if (!_src || _filling || _currentItem < 0 || !srv || CFAbsoluteTimeGetCurrent() < _retryAt) return;
+    if (![_srcMachine isEqualToString:[[MPConnection shared].record objectForKey:@"machine"] ?: @""]) return;
+    int ahead = [self itemsAhead];
+    if (ahead < 0) return;
+    int want = mp_shuffle_need(ahead);
+    if (!want) return;
+    uint32_t idx[4];
+    int n = mp_shuffle_take(&_sh, idx, MIN(want, 4), _endless || self.repeatMode == MP_REPEAT_ALL);
+    if (!n) {                                      // list finished
+        if (_starved) { _starved = NO; [self holdAwake:NO]; }
+        return;
+    }
+    _filling = YES;
+    [self saveSource];
+    int gen = _srcGen;
+    NSMutableArray *indices = [NSMutableArray array];
+    for (int i = 0; i < n; i++) [indices addObject:[NSNumber numberWithUnsignedInt:idx[i]]];
+    NSString *url = [srv.base stringByAppendingString:_src], *headers = MPHeaders(srv.token);
+    MPRunNet(^{
+        NSMutableArray *got = [NSMutableArray array];       // NSNull = index without a track
+        long total = 0;
+        for (NSNumber *i in indices) {
+            NSDictionary *t = nil;
+            if (!MPFetchOne(url, headers, [i unsignedIntValue], &t, &total)) break;   // network: no point insisting
+            [got addObject:t ?: (id)[NSNull null]];
+        }
+        MPMain(^{ [self filled:indices got:got total:total generation:gen]; });
+    });
+}
+
+- (void)filled:(NSArray *)indices got:(NSArray *)got total:(long)total generation:(int)gen
+{
+    if (gen != _srcGen) return;
+    _filling = NO;
+    if (total > 0) mp_shuffle_total(&_sh, (uint32_t)total);
+    NSMutableArray *tracks = [NSMutableArray array];
+    for (NSUInteger i = 0; i < [indices count]; i++) {
+        uint32_t index = [[indices objectAtIndex:i] unsignedIntValue];
+        if (i >= [got count]) { mp_shuffle_fail(&_sh, index); continue; }
+        mp_shuffle_done(&_sh, index);
+        if ([got objectAtIndex:i] != [NSNull null]) [tracks addObject:[got objectAtIndex:i]];
+    }
+    if ([got count] < [indices count] || ![tracks count]) _retryAt = CFAbsoluteTimeGetCurrent() + 10;
+    if ([tracks count]) {
+        BOOL last = [self itemsAhead] <= 0;
+        int count = (int)[tracks count], *ids = malloc(count * sizeof *ids);
+        [_lock lock];
+        if (mp_queue_append(_q, count, ids)) [self storeTracks:tracks ids:ids];
+        while (mp_queue_pos(_q, _currentItem) > HISTORY) {
+            int old = mp_queue_at(_q, 0);
+            mp_queue_remove(_q, old);
+            [_tracks removeObjectForKey:[NSNumber numberWithInt:old]];
+        }
+        [_lock unlock];
+        free(ids);
+        [self queueChanged:last];
+        if (_starved) {
+            [_lock lock]; int next = mp_queue_next(_q, _currentItem, 1); [_lock unlock];
+            if (next >= 0) { _starved = NO; [self load:next at:0 play:YES]; }
+        }
+    }
+    [self saveSource];
+    if ([got count] == [indices count]) [self fill];
+}
+
+- (void)playRandom:(NSString *)path endless:(BOOL)endless done:(void (^)(NSString *error))done
+{
+    MPServer *srv = [MPConnection shared].server;
+    if (!srv) { done([MPConnection shared].status); return; }
+    int gen = ++_srcGen;
+    _filling = NO;
+    mp_shuffle_recover(&_sh);                            // requests in flight are ignored from now on
+    _retryAt = CFAbsoluteTimeGetCurrent() + 30;          // the previous queue is not refilled meanwhile
+    NSString *url = [srv.base stringByAppendingString:path], *headers = MPHeaders(srv.token);
+    uint64_t seed = ((uint64_t)arc4random() << 32) | arc4random();
+    MPRunNet(^{
+        NSDictionary *t = nil;
+        long total = 0;
+        mp_shuffle sh;
+        uint32_t index = 0;
+        BOOL ok = MPFetchOne(url, headers, 0, &t, &total);          // how many there are
+        mp_shuffle_init(&sh, total > 0 ? (uint32_t)total : 0, seed, 0, 0);
+        t = nil;
+        for (int tries = 0; ok && !t && tries < 3 && mp_shuffle_take(&sh, &index, 1, 0); tries++) {
+            ok = MPFetchOne(url, headers, index, &t, NULL);
+            if (ok) mp_shuffle_done(&sh, index);
+        }
+        NSData *state = [NSData dataWithBytes:&sh length:sizeof sh];
+        MPMain(^{
+            if (gen != _srcGen) return;                    // something else was chosen meanwhile
+            _retryAt = 0;
+            if (!t) { done(ok ? L(@"empty") : L(@"err.network")); return; }
+            [self dropSource];
+            [state getBytes:&_sh length:sizeof _sh];
+            [_lock lock]; mp_queue_set_shuffle(_q, 0, -1); [_lock unlock];    // the order is already random
+            _src = [path copy];
+            _srcMachine = [[MPConnection shared].record objectForKey:@"machine"] ?: @"";
+            _endless = endless;
+            [self replaceQueue:[NSArray arrayWithObject:t] index:0];
+            [self saveSource];
+            done(nil);
+            [self fill];
+        });
+    });
+}
+
+- (void)playTracks:(NSArray *)tracks index:(int)index continuing:(NSString *)path at:(long)next total:(long)total
+{
+    if (![tracks count]) return;
+    [self dropSource];
+    [_lock lock]; mp_queue_set_shuffle(_q, 0, -1); [_lock unlock];
+    if (total > next) {
+        mp_shuffle_init(&_sh, (uint32_t)total, arc4random(), 1, (uint32_t)next);
+        _endless = NO;
+        _src = [path copy];
+        _srcMachine = [[MPConnection shared].record objectForKey:@"machine"] ?: @"";
+    }
+    [self replaceQueue:tracks index:index];
+    [self saveSource];
+    [self fill];
+}
+
+#pragma mark - controls
+
+- (void)pause
+{
+    _wantResume = _starved = NO;
+    [self holdAwake:NO];
+    if (!_playing) return;
+    _pos = [self positionMs];
+    mp_audio_stop();
+    _playing = NO;
+    [self timeline:@"paused"];
+    [self publish];
+    [self saveState];
+}
+
+- (void)resume
+{
+    if (_playing || _currentItem < 0) return;
+    if (!_loaded || [self engineStatus].finished) { [self load:_currentItem at:_pos play:YES]; return; }
+    _playing = [self startAudio];
+    [self publish];
+}
+
+- (void)toggle { if (_playing) [self pause]; else [self resume]; }
+
+- (void)next
+{
+    [_lock lock]; int n = mp_queue_next(_q, _currentItem, 1); [_lock unlock];
+    if (n < 0) return;
+    [self timeline:@"stopped"];
+    [self load:n at:0 play:_playing];
+}
+
+- (void)previous
+{
+    if (_currentItem < 0) return;
+    if ([self positionMs] > 3000) { [self seekTo:0]; return; }
+    [_lock lock]; int n = mp_queue_prev(_q, _currentItem); [_lock unlock];
+    if (n < 0) { [self seekTo:0]; return; }
+    [self timeline:@"stopped"];
+    [self load:n at:0 play:_playing];
+}
+
+- (void)seekTo:(long long)ms
+{
+    if (_currentItem < 0) return;
+    long long dur = [[[self currentTrack] objectForKey:@"dur"] longLongValue];
+    if (dur > 2000 && ms > dur - 2000) ms = dur - 2000;
+    if (ms < 0) ms = 0;
+    [self load:_currentItem at:ms play:_playing];
+}
+
+#pragma mark - lock screen and server
+
+- (void)publish
+{
+    NSDictionary *t = [self currentTrack];
+    if (!t) [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
+    else {
+        NSMutableDictionary *d = [NSMutableDictionary dictionary];
+        [d setObject:[t objectForKey:@"t"] forKey:MPMediaItemPropertyTitle];
+        [d setObject:[t objectForKey:@"a"] forKey:MPMediaItemPropertyArtist];
+        [d setObject:[t objectForKey:@"al"] forKey:MPMediaItemPropertyAlbumTitle];
+        [d setObject:[NSNumber numberWithDouble:[[t objectForKey:@"dur"] doubleValue] / 1000] forKey:MPMediaItemPropertyPlaybackDuration];
+        [d setObject:[NSNumber numberWithDouble:[self positionMs] / 1000.0] forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
+        [d setObject:[NSNumber numberWithDouble:_playing ? 1 : 0] forKey:MPNowPlayingInfoPropertyPlaybackRate];
+        NSString *thumb = [t objectForKey:@"thumb"];
+        if (![thumb isEqualToString:_artThumb]) {
+            _artThumb = [thumb copy];
+            _art = nil;
+            [[MPImages shared] load:thumb points:320 done:^(UIImage *img) {
+                if (![thumb isEqualToString:_artThumb]) return;
+                if (img) { _art = img; [self publish]; }
+                else _artThumb = nil;                   // retried at the next publication
+            }];
+        }
+        if (_art) [d setObject:[[MPMediaItemArtwork alloc] initWithImage:_art] forKey:MPMediaItemPropertyArtwork];
+        [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:d];
+    }
+    [[NSNotificationCenter defaultCenter] postNotificationName:MPPlaybackChanged object:nil];
+}
+
+// only one "playing" request in flight; none if the audio buffer is low
+- (void)timeline:(NSString *)state
+{
+    static BOOL busy;
+    NSDictionary *t = [self currentTrack];
+    MPServer *srv = [MPConnection shared].server;
+    BOOL periodic = [state isEqualToString:@"playing"];
+    if (!t || !srv || !_loaded || (periodic && (busy || [self engineStatus].buffering))) return;
+    if (periodic) busy = YES;
+    NSString *key = [t objectForKey:@"k"];
+    NSString *url = [NSString stringWithFormat:@"%@/:/timeline?ratingKey=%@&key=%@&state=%@&time=%lld&duration=%@", srv.base,
+        key, MPEscape([@"/library/metadata/" stringByAppendingString:key]), state, [self positionMs], [t objectForKey:@"dur"]];
+    NSString *headers = [MPHeaders(srv.token) stringByAppendingFormat:@"X-Plex-Session-Identifier: %@\r\n", _session];
+    MPRunNet(^{
+        MPRequest(@"server (timeline)", @"POST", url, headers, 0, NULL, NULL);
+        if (periodic) MPMain(^{ busy = NO; });
+    });
+}
+
+- (void)scrobble:(NSDictionary *)t
+{
+    MPServer *srv = [MPConnection shared].server;
+    if (!t || !srv) return;
+    NSString *url = [NSString stringWithFormat:@"%@/:/scrobble?identifier=com.plexapp.plugins.library&key=%@", srv.base,
+                     [t objectForKey:@"k"]];
+    NSString *headers = MPHeaders(srv.token);
+    MPRunNet(^{ MPRequest(@"server (scrobble)", @"PUT", url, headers, 0, NULL, NULL); });
+}
+
+- (BOOL)playedOut:(long long)pos track:(NSDictionary *)t
+{
+    long long dur = [[t objectForKey:@"dur"] longLongValue];
+    return dur > 0 && (pos >= dur * 9 / 10 || pos >= dur - 15000);
+}
+
+- (void)tick
+{
+    [self fill];
+    if (!_loaded) return;
+    mp_status s = [self engineStatus];
+    if (s.track_errors != _loggedErrors) {
+        _loggedErrors = s.track_errors;
+        _lastError = s.last_status && s.last_status / 100 != 2 ? [NSString stringWithFormat:L(@"err.track.http"), s.last_status]
+                     : [NSString stringWithFormat:L(@"err.track"), MPErrorText(s.last_err)];
+        MPDiag(@"track failed (%u): %s, HTTP %d", s.track_errors, mp_err_text(s.last_err), s.last_status);
+        [[NSNotificationCenter defaultCenter] postNotificationName:MPPlaybackChanged object:nil];
+    }
+    if (s.underruns != _loggedUnder) {
+        _loggedUnder = s.underruns;
+        MPDiag(@"buffer underrun #%u", s.underruns);
+    }
+    if (s.item >= 0) {
+        BOOL changed = s.item != _currentItem;
+        BOOL restarted = !changed && s.position_ms + 5000 < _lastPos;        // "repeat one"
+        if (changed || restarted) {
+            NSDictionary *old = [self currentTrack];
+            if ([self playedOut:_lastPos track:old]) [self scrobble:old];
+            _currentItem = s.item;
+            _lastError = nil;
+            _pos = _lastPos = s.position_ms;
+            [self publish];
+            [self saveState];
+        } else {
+            _pos = _lastPos = s.position_ms;
+            if (_playing && !s.buffering) _retries = 0;
+        }
+    }
+    if (_playing && s.finished) {
+        NSDictionary *t = [self currentTrack];
+        mp_audio_stop();
+        _playing = NO;
+        _loaded = NO;
+        if (s.net_lost) {                        // stay on this point and retry as soon as the network is back
+            _wantResume = _retries++ < 5;
+            [self holdAwake:_wantResume];
+            [self fail:L(@"err.network")];
+            mp_net_flush();
+            [[MPConnection shared] reconnect];
+        } else {
+            if ([self playedOut:_lastPos track:t]) [self scrobble:t];
+            _pos = _lastPos = 0;
+            MPDiag(@"queue finished. %@", [self statsText]);
+            if (_src) { _starved = YES; [self holdAwake:YES]; }      // wait for the next block
+        }
+        [self publish];
+        [self saveState];
+        return;
+    }
+    if (!_playing) return;
+    if (++_ticks % 10 == 0) { [self timeline:@"playing"]; [self saveState]; }
+    if (_ticks % 30 == 0) MPDiag(@"state: %@", [self statsText]);
+}
+
+- (void)connectionChanged
+{
+    MPServer *srv = [MPConnection shared].server;
+    if (!srv || [MPConnection shared].probing) return;
+    BOOL moved = _base && ![srv.base isEqualToString:_base];
+    [_lock lock]; _server = srv; [_lock unlock];
+    if (_wantResume) {
+        [self load:_currentItem at:_pos play:YES];
+    } else if (_loaded && (moved || [self engineStatus].net_lost)) {
+        MPDiag(@"connection changed: the track restarts from the point reached");
+        if (_playing) [self load:_currentItem at:[self positionMs] play:YES];
+        else { _pos = [self positionMs]; [self stopEngine]; _base = srv.base; }
+    } else _base = srv.base;
+}
+
+#pragma mark - persistence
+
+- (NSString *)queuePath
+{
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    return [dir stringByAppendingPathComponent:@"coda.plist"];
+}
+
+- (void)saveQueue
+{
+    NSMutableArray *tracks = [NSMutableArray array], *natural = [NSMutableArray array];
+    [_lock lock];
+    for (int i = 0; i < mp_queue_count(_q); i++) {
+        NSDictionary *t = [_tracks objectForKey:[NSNumber numberWithInt:mp_queue_at(_q, i)]];
+        if (t) [tracks addObject:t];
+        [natural addObject:[NSNumber numberWithInt:mp_queue_natural(_q, i)]];
+    }
+    [_lock unlock];
+    NSDictionary *d = [NSDictionary dictionaryWithObjectsAndKeys:tracks, @"tracks", natural, @"natural",
+                       [[MPConnection shared].record objectForKey:@"machine"] ?: @"", @"machine", nil];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    [data writeToFile:[self queuePath] atomically:YES];
+    [self saveState];
+}
+
+- (void)saveState
+{
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    [_lock lock];
+    int index = mp_queue_pos(_q, _currentItem), shuffle = mp_queue_shuffle(_q), repeat = mp_queue_repeat(_q);
+    [_lock unlock];
+    [d setInteger:index forKey:@"queueIndex"];
+    [d setObject:[NSNumber numberWithLongLong:[self positionMs]] forKey:@"queuePosition"];
+    [d setBool:shuffle forKey:@"shuffle"];
+    [d setInteger:repeat forKey:@"repeat"];
+    [d synchronize];
+}
+
+// on restart: same queue, same position, paused
+- (void)restore
+{
+    NSData *data = [NSData dataWithContentsOfFile:[self queuePath]];
+    id d = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+    NSArray *tracks = MPArray(MPGet(d, @"tracks")), *natural = MPArray(MPGet(d, @"natural"));
+    int n = (int)[tracks count];
+    if (!n || [natural count] != (NSUInteger)n) return;
+    if (![MPStr(MPGet(d, @"machine")) isEqualToString:[[MPConnection shared].record objectForKey:@"machine"] ?: @""]) return;
+    int *nat = malloc(n * sizeof *nat), *ids = malloc(n * sizeof *ids);
+    for (int i = 0; i < n; i++) nat[i] = [[natural objectAtIndex:i] intValue];
+    NSUserDefaults *u = [NSUserDefaults standardUserDefaults];
+    if (mp_queue_load(_q, n, nat, [u boolForKey:@"shuffle"], (int)[u integerForKey:@"repeat"], ids)) {
+        [self storeTracks:tracks ids:ids];
+        int index = (int)[u integerForKey:@"queueIndex"];
+        BOOL valid = index >= 0 && index < n;
+        _currentItem = ids[valid ? index : 0];
+        _pos = valid ? [[u objectForKey:@"queuePosition"] longLongValue] : 0;
+        [self restoreSource];
+    }
+    free(nat); free(ids);
+}
+
+#pragma mark - system
+
+- (void)interrupted:(NSNotification *)n
+{
+    MPMain(^{
+        NSUInteger type = [[n.userInfo objectForKey:AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+        if (type == AVAudioSessionInterruptionTypeBegan) {
+            _interrupted = _playing;
+            MPDiag(@"audio interruption: begin");
+            [self pause];
+        } else {
+            NSUInteger opt = [[n.userInfo objectForKey:AVAudioSessionInterruptionOptionKey] unsignedIntegerValue];
+            MPDiag(@"audio interruption: end");
+            if (_interrupted && (opt & AVAudioSessionInterruptionOptionShouldResume)) [self resume];
+            _interrupted = NO;
+        }
+    });
+}
+
+- (void)routeChanged:(NSNotification *)n
+{
+    NSUInteger why = [[n.userInfo objectForKey:AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
+    if (why == AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
+        MPMain(^{ MPDiag(@"audio output unplugged: pause"); [self pause]; });
+}
+@end

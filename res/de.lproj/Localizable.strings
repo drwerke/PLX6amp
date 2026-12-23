@@ -1,0 +1,173 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later
+ * Copyright (C) 2026 PLX6amp contributors */
+/* German: machine translation, not reviewed by a native speaker. */
+
+"err.ok" = "ok";
+"err.url" = "Ungültige Adresse";
+"err.dns" = "Servername nicht auflösbar";
+"err.cleartext" = "Unverschlüsselt nur im lokalen Netz erlaubt";
+"err.connect" = "Server nicht erreichbar";
+"err.tls" = "Fehler bei der sicheren Verbindung";
+"err.verify" = "Serverzertifikat abgelehnt. Datum und Uhrzeit des Geräts prüfen";
+"err.timeout" = "Der Server antwortet nicht";
+"err.cancel" = "Abgebrochen";
+"err.proto" = "Ungültige Antwort des Servers";
+"err.truncated" = "Die Antwort wurde unterbrochen";
+"err.io" = "Netzwerkfehler";
+"err.generic" = "Etwas ist schiefgegangen";
+"err.auth" = "Zugriff verweigert: abmelden und neu anmelden";
+"err.network" = "Netz verloren: Wiedergabe läuft weiter, sobald es da ist";
+"err.memory" = "Zu wenig Speicher für die Wiedergabe";
+"err.audio" = "Audioausgabe nicht verfügbar (%d)";
+"err.track" = "Titel übersprungen: %@";
+"err.track.http" = "Titel übersprungen (Serverfehler %d)";
+
+"conn.trying" = "Server wird gesucht…";
+"conn.offline" = "Server nicht erreichbar. Neuer Versuch in Kürze";
+"conn.connected" = "Verbunden (%@)";
+
+"kind.locale" = "lokales Netz";
+"kind.locale in chiaro" = "lokales Netz, unverschlüsselt";
+"kind.remota" = "Fernzugriff";
+"kind.relay" = "Relay";
+"kind.manuale" = "manuell, unverschlüsselt";
+
+"menu.home" = "Start";
+"menu.search" = "Suchen";
+"menu.artists" = "Interpreten";
+"menu.albums" = "Alben";
+"menu.playlists" = "Wiedergabelisten";
+"menu.now" = "Aktueller Titel";
+"menu.settings" = "Einstellungen";
+
+"home.added" = "Zuletzt hinzugefügt";
+"home.played" = "Zuletzt gehört";
+
+"tracks" = "Titel";
+
+"search.placeholder" = "Interpreten, Alben, Titel";
+"search.none" = "Keine Treffer";
+
+"loading" = "Laden…";
+
+"empty" = "Hier ist noch nichts";
+
+"tapRetry" = "Zum Wiederholen tippen";
+
+"noServer" = "Kein Server gewählt. Einstellungen öffnen.";
+
+"noLibrary" = "Der Server hat keine Musikbibliothek";
+
+"play" = "Abspielen";
+
+"shuffle" = "Zufall";
+
+"cancel" = "Abbrechen";
+
+"close" = "Schließen";
+
+"connect" = "Verbinden";
+
+"queue.title" = "Warteschlange";
+"queue.playNow" = "Jetzt abspielen";
+"queue.playNext" = "Als Nächstes abspielen";
+"queue.add" = "An Warteschlange anhängen";
+
+"now.nothing" = "Nichts wird abgespielt";
+"now.hint" = "Wähle einen Titel aus der Bibliothek";
+"now.buffering" = "Warten auf das Netz…";
+
+"format.original" = "%@ Original";
+"format.converted" = "%@ in MP3 %d umgewandelt";
+
+"quality.original" = "Original";
+
+"settings.server" = "Server";
+"settings.serverName" = "Name";
+"settings.library" = "Bibliothek";
+"settings.change" = "Server wechseln";
+"settings.quality" = "Audioqualität";
+"settings.home" = "Zu Hause";
+"settings.away" = "Unterwegs";
+"settings.qualityNote" = "Gilt ab dem nächsten Titel oder Sprung.";
+"settings.covers" = "Cover";
+"settings.limit" = "Cache-Limit";
+"settings.clear" = "Cache leeren";
+"settings.about" = "Info";
+"settings.diag" = "Diagnose";
+"settings.account" = "Konto";
+"settings.logout" = "Abmelden";
+"settings.forget" = "Server vergessen";
+
+"data.title" = "Datenverbrauch";
+"data.message" = "Originalqualität unterwegs kann über 500 MB pro Stunde an Mobildaten verbrauchen.";
+"data.use" = "Original nutzen";
+
+"logout.title" = "Abmelden?";
+"logout.message" = "Server, Warteschlange und gespeicherte Cover werden von diesem Gerät gelöscht.";
+"logout.ok" = "Abmelden";
+
+"setup.title" = "Server verbinden";
+"setup.account" = "Konto";
+"setup.login" = "Mit Code anmelden";
+"setup.askingPin" = "Code wird angefordert…";
+"setup.enterPin" = "Öffne plex.tv/link auf einem anderen Gerät und gib den Code ein.";
+"setup.expired" = "Code abgelaufen: bitte erneut versuchen.";
+"setup.searching" = "Server werden gesucht…";
+"setup.search" = "Erneut suchen";
+"setup.servers" = "Deine Server";
+"setup.tapServer" = "Tippe auf den gewünschten Server.";
+"setup.noServers" = "Keine Server in diesem Konto.";
+"setup.manualHeader" = "Ohne Suche";
+"setup.manual" = "IP und Port eingeben";
+"setup.manualName" = "Manueller Server";
+"setup.manualNote" = "Nur Adressen im lokalen Netz (z. B. 192.168.x.x). Die Verbindung ist nicht verschlüsselt.";
+"setup.badAddress" = "Adresse nicht akzeptiert";
+
+"ax.menu" = "Menü";
+"ax.down" = "Schließen";
+"ax.queue" = "Warteschlange";
+"ax.more" = "Weitere Aktionen";
+"ax.prev" = "Zurück";
+"ax.play" = "Abspielen oder Pause";
+"ax.next" = "Weiter";
+"ax.repeat" = "Wiederholen";
+"ax.position" = "Position im Titel";
+
+"ok" = "OK";
+
+"menu.songs" = "Titel";
+
+"home.all" = "Alle zeigen";
+"home.most" = "Meistgehört";
+"home.rediscover" = "Alben neu entdecken";
+"home.random" = "Zufällige Alben";
+"home.artists" = "Interpreten";
+"home.shuffleAll" = "Gesamte Musik zufällig abspielen";
+
+"songs.random" = "Zufällig abspielen";
+"songs.title" = "Titel";
+"songs.artist" = "Interpret";
+"songs.added" = "Neu";
+"songs.most" = "Oft";
+
+"tracks.count.one" = "%ld Titel";
+"tracks.count.other" = "%ld Titel";
+
+"language.title" = "Sprache";
+"language.system" = "Automatisch";
+"language.explain" = "Französisch, Spanisch und Deutsch sind maschinelle Übersetzungen, nicht von Muttersprachlern geprüft.";
+"language.restart.title" = "Neustart nötig";
+"language.restart.message" = "Beende die App in der Multitasking-Leiste und öffne sie neu, um die Sprache zu wechseln.";
+
+"settings.language" = "Sprache";
+"settings.licenses" = "Lizenzen";
+
+"about.version" = "%@ %@";
+"about.description" = "Inoffizieller reiner Musik-Client, kompatibel mit Plex Media Server, für iOS 6";
+"about.notAffiliated" = "Weder mit Plex verbunden noch von Plex unterstützt oder gesponsert";
+"about.license" = "Freie Software: GPL-3.0-or-later mit OpenSSL-Linking-Ausnahme. Ohne Gewähr.";
+
+"licenses.gpl" = "GNU General Public License v3";
+"licenses.exception" = "OpenSSL-Linking-Ausnahme";
+"licenses.thirdParty" = "Komponenten Dritter";
