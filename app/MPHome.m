@@ -5,6 +5,7 @@
 #import "MPConnection.h"
 #import "MPImages.h"
 #import "MPLanguage.h"
+#import "MPRating.h"
 #import "MPRow.h"
 #import "MPTheme.h"
 
@@ -83,7 +84,7 @@
     _op = nil;
     NSString *type = [d objectForKey:@"type"], *thumb = [d objectForKey:@"thumb"];
     _view->title = [d objectForKey:@"t"];
-    _view->subtitle = [type isEqualToString:@"album"] ? [d objectForKey:@"a"] :
+    _view->subtitle = [type isEqualToString:@"album"] || [type isEqualToString:@"track"] ? [d objectForKey:@"a"] :
         [type isEqualToString:@"playlist"] ? MPPlural(@"tracks.count", [[d objectForKey:@"count"] intValue]) : nil;
     _view->icon = [type isEqualToString:@"artist"] ? @"artist" : [type isEqualToString:@"playlist"] ? @"playlist" : @"disc";
     _thumb = thumb;
@@ -210,6 +211,7 @@ static NSString *MPHomeCachePath(void)
         _loading = -1;
         NSString *albums = @"/library/sections/{s}/all?type=9&sort=";
         NSArray *defs = [NSArray arrayWithObjects:
+            @"home.favorites", [MPFavoritesPath stringByReplacingOccurrencesOfString:@"sort=titleSort" withString:@"sort=random"], @"1",
             @"home.added", [albums stringByAppendingString:@"addedAt:desc"], @"1",
             @"home.played", [albums stringByAppendingString:@"lastViewedAt:desc"], @"1",
             @"home.most", [albums stringByAppendingString:@"viewCount:desc"], @"1",
@@ -355,11 +357,12 @@ static NSString *MPHomeCachePath(void)
     if (!items) _error = error ?: L(@"err.generic");     // keep what was there; if nothing, the row stays hidden
     else {
         BOOL played = [m.title isEqualToString:@"home.played"], most = [m.title isEqualToString:@"home.most"];
-        BOOL rest = [m.title isEqualToString:@"home.rediscover"];
+        BOOL rest = [m.title isEqualToString:@"home.rediscover"], favorite = [m.title isEqualToString:@"home.favorites"];
         NSTimeInterval recent = [[NSDate date] timeIntervalSince1970] - 90 * 86400;
         NSMutableArray *a = [NSMutableArray array];
         for (id r in raw) {
             if (played && !MPGet(r, @"lastViewedAt")) continue;
+            if (favorite && [MPStr(MPGet(r, @"userRating")) floatValue] < MP_FAVORITE) continue;
             if (most && [MPStr(MPGet(r, @"viewCount")) intValue] < 1) continue;
             if (rest && [MPStr(MPGet(r, @"lastViewedAt")) longLongValue] > recent) continue;
             NSDictionary *d = MPItemFromMetadata(r);
@@ -382,7 +385,7 @@ static NSString *MPHomeCachePath(void)
     if (!c) {
         c = [[MPShelf alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:m.title];
         __weak MPHomeController *weak = self;
-        c.pick = ^(NSDictionary *d) { [weak open:d in:[NSArray arrayWithObject:d]]; };
+        c.pick = ^(NSDictionary *d) { [weak open:d in:m.items]; };     // favorite tracks: the row plays on
         [c.all addTarget:self action:@selector(seeAll:event:) forControlEvents:UIControlEventTouchUpInside];
     }
     [c show:m];
@@ -402,7 +405,8 @@ static NSString *MPHomeCachePath(void)
     if (!ip || ip.row >= (NSInteger)[[self visible] count]) return;
     MPShelfModel *m = [[self visible] objectAtIndex:ip.row];
     NSString *path = [m.title isEqualToString:@"home.artists"] ? @"/library/sections/{s}/all?type=8&sort=titleSort" : m.path;
-    MPListController *list = [[MPListController alloc] initWithPath:path title:L(m.title)];
+    MPListController *list = [m.title isEqualToString:@"home.favorites"] ? [MPFavoritesController new]
+        : [[MPListController alloc] initWithPath:path title:L(m.title)];
     [self.navigationController pushViewController:list animated:YES];
 }
 

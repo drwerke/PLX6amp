@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
+#include <openssl/crypto.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -43,6 +44,8 @@ static pthread_mutex_t pool_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { mp_http *h; long long since; } pool[POOL];
 static struct { char key[512]; SSL_SESSION *s; } sessions[SESSIONS];
 static int session_next, key_index = -1;
+/* completed handshakes, for the diagnostics: [0] full, [1] resumed (under pool_mu) */
+static struct { unsigned n; long long total_ms; int max_ms; } shakes[2];
 
 static long long now_ms(void);
 
@@ -374,6 +377,26 @@ static int tcp_connect(mp_http *h, const char *host, const char *port, int tls)
     return err;
 }
 
+static void shake_count(int resumed, int ms)
+{
+    pthread_mutex_lock(&pool_mu);
+    shakes[!!resumed].n++;
+    shakes[!!resumed].total_ms += ms;
+    if (ms > shakes[!!resumed].max_ms) shakes[!!resumed].max_ms = ms;
+    pthread_mutex_unlock(&pool_mu);
+}
+
+const char *mp_net_tls_library(void) { return OpenSSL_version(OPENSSL_VERSION); }
+
+void mp_net_stats(char *out, size_t cap)
+{
+    pthread_mutex_lock(&pool_mu);
+    snprintf(out, cap, "TLS handshakes: %u full (average %lld ms, max %d), %u resumed (average %lld ms, max %d)",
+             shakes[0].n, shakes[0].n ? shakes[0].total_ms / shakes[0].n : 0, shakes[0].max_ms,
+             shakes[1].n, shakes[1].n ? shakes[1].total_ms / shakes[1].n : 0, shakes[1].max_ms);
+    pthread_mutex_unlock(&pool_mu);
+}
+
 static int tls_start(mp_http *h, const char *host, const char *ca_file, mp_netinfo *info)
 {
     SSL_CTX *ctx = get_ctx(ca_file);
@@ -411,6 +434,7 @@ static int tls_start(mp_http *h, const char *host, const char *ca_file, mp_netin
     info->handshake_ms = (int)(now_ms() - t0);
     if (SSL_get_verify_result(h->ssl) != X509_V_OK) return MP_E_VERIFY;
     info->resumed = SSL_session_reused(h->ssl);
+    shake_count(info->resumed, info->handshake_ms);
     snprintf(info->version, sizeof info->version, "%s", SSL_get_version(h->ssl));
     snprintf(info->cipher, sizeof info->cipher, "%s", SSL_get_cipher_name(h->ssl));
     return MP_OK;
@@ -561,6 +585,7 @@ long mp_http_read(mp_http *h, void *out, size_t n)
 }
 
 long long mp_http_length(const mp_http *h) { return h->length; }
+int mp_http_chunked(const mp_http *h) { return h->chunked; }
 
 void mp_http_close(mp_http *h)
 {

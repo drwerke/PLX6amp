@@ -2,6 +2,7 @@
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPImages.h"
 #import "MPConnection.h"
+#import "MPDownloads.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <ImageIO/ImageIO.h>
 
@@ -63,8 +64,13 @@ static void MPTrim(unsigned long long limit)
     }
 }
 
+@interface MPImages () <NSCacheDelegate>
+@end
+
 @implementation MPImages {
     NSCache *_mem;
+    long _bytes;                    // bitmaps held by _mem, for the diagnostics
+    BOOL _background;
     NSOperationQueue *_queue;
     int _writes;
 }
@@ -81,13 +87,21 @@ static void MPTrim(unsigned long long limit)
 {
     if ((self = [super init])) {
         _mem = [NSCache new];
-        // 8 MB on the 3GS (256 MB of RAM), 24 MB on devices with more memory
-        _mem.totalCostLimit = ([NSProcessInfo processInfo].physicalMemory <= 300u * 1024 * 1024 ? 8 : 24) * 1024 * 1024;
+        // 4 MB on the 3GS (256 MB of RAM), 24 MB on devices with more memory
+        _mem.totalCostLimit = ([NSProcessInfo processInfo].physicalMemory <= 300u * 1024 * 1024 ? 4 : 24) * 1024 * 1024;
+        _mem.delegate = self;
         _queue = [NSOperationQueue new];
         _queue.maxConcurrentOperationCount = 2;
+        // applicationState is not reliable for this: with the screen locked iOS 6 appears to say "inactive"
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        [nc addObserver:self selector:@selector(entered) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [nc addObserver:self selector:@selector(left) name:UIApplicationWillEnterForegroundNotification object:nil];
     }
     return self;
 }
+
+- (void)entered { _background = YES; [self purgeMemory]; }
+- (void)left { _background = NO; }
 
 - (NSUInteger)limitMB { return [[NSUserDefaults standardUserDefaults] integerForKey:@"coverLimitMB"] ?: 100; }
 - (void)setLimitMB:(NSUInteger)mb
@@ -117,12 +131,13 @@ static void MPTrim(unsigned long long limit)
 {
     CGFloat scale = [UIScreen mainScreen].scale;
     int px = (int)(points * scale);
-    if (![thumb hasPrefix:@"/library/"] && ![thumb hasPrefix:@"/playlists/"]) return nil;
+    NSString *saved = [MPDownloads coverPath:thumb];           // artwork kept with the downloads
+    if (!saved && ![thumb hasPrefix:@"/library/"] && ![thumb hasPrefix:@"/playlists/"]) return nil;
     NSString *key = [self keyFor:thumb pixels:px];
     UIImage *img = [_mem objectForKey:key];
     if (img) { done(img); return nil; }
-    MPServer *srv = [MPConnection shared].server;
-    NSString *path = [MPCoverDir() stringByAppendingPathComponent:key];
+    MPServer *srv = saved ? nil : [MPConnection shared].server;
+    NSString *path = saved ?: [MPCoverDir() stringByAppendingPathComponent:key];
     NSUInteger limit = self.limitMB;
     BOOL trim = ++_writes % 25 == 0;
     NSBlockOperation *op = [NSBlockOperation new];
@@ -143,7 +158,7 @@ static void MPTrim(unsigned long long limit)
             }
             UIImage *decoded = data ? MPDecode(data, px, scale) : nil;
             MPMain(^{
-                if (decoded) [_mem setObject:decoded forKey:key cost:(NSUInteger)px * px * 4];
+                if (decoded) [self keep:decoded forKey:key];
                 if (![weak isCancelled]) done(decoded);
             });
         }
@@ -152,11 +167,35 @@ static void MPTrim(unsigned long long limit)
     return op;
 }
 
-- (void)purgeMemory { [_mem removeAllObjects]; }
+// In the background nothing scrolls: only the latest cover stays (whoever shows one keeps its own reference).
+// Without this a shuffle adds a lock-screen sized bitmap (400 KB on the 3GS) at every track.
+- (void)keep:(UIImage *)image forKey:(NSString *)key
+{
+    if (_background) [self purgeMemory];
+    if ([_mem objectForKey:key]) return;
+    size_t cost = CGImageGetBytesPerRow(image.CGImage) * CGImageGetHeight(image.CGImage);
+    __sync_add_and_fetch(&_bytes, (long)cost);
+    [_mem setObject:image forKey:key cost:cost];
+}
+
+// may run on any thread
+- (void)cache:(NSCache *)cache willEvictObject:(id)object
+{
+    CGImageRef i = ((UIImage *)object).CGImage;
+    __sync_sub_and_fetch(&_bytes, (long)(CGImageGetBytesPerRow(i) * CGImageGetHeight(i)));
+}
+
+- (NSUInteger)memoryBytes { long b = __sync_add_and_fetch(&_bytes, 0); return b > 0 ? (NSUInteger)b : 0; }
+
+- (void)purgeMemory
+{
+    [_mem removeAllObjects];
+    __sync_and_and_fetch(&_bytes, 0);       // whether or not the delegate was told
+}
 
 - (void)purgeDisk:(void (^)(void))done
 {
-    [_mem removeAllObjects];
+    [self purgeMemory];
     [_queue addOperationWithBlock:^{
         [[NSFileManager defaultManager] removeItemAtPath:MPCoverDir() error:NULL];
         MPMain(done);

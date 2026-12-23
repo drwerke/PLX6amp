@@ -10,6 +10,7 @@
 // done runs on the main thread (nil if it failed). The result can be cancelled (cell reuse).
 - (NSOperation *)load:(NSString *)thumb points:(CGFloat)points done:(void (^)(UIImage *image))done;
 - (void)purgeMemory;
+- (NSUInteger)memoryBytes;                 // of the decoded covers in the RAM cache
 - (void)purgeDisk:(void (^)(void))done;
 - (void)diskBytes:(void (^)(unsigned long long bytes))done;
 @property (nonatomic) NSUInteger limitMB;

@@ -11,6 +11,7 @@ extern NSString *const MPConnectionChanged;      // state or server changed
 @property (nonatomic, readonly) NSDictionary *record;     // remembered server: machine, name, token, connections, section
 @property (nonatomic, readonly) MPServer *server;         // nil until a connection answers
 @property (nonatomic, readonly) BOOL probing;              // search in progress: server may be the old one
+- (BOOL)searching;          // probing, or about to for the first time since launch
 @property (nonatomic, readonly) NSString *status;         // text for the interface
 @property (nonatomic, readonly) NSArray *sections;        // music libraries: {key, title}
 @property (nonatomic, readonly) NSString *section;        // key of the library in use

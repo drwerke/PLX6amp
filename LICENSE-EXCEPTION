@@ -2,6 +2,10 @@ Additional permission under GNU GPL version 3 section 7
 
 PLX6amp is licensed under the GNU General Public License, version 3 or (at your option) any later version (see LICENSE).
 
+The permission below concerns the OpenSSL 1.1.1 series only, that is builds made with make OSSL=1.1.1. The default build links
+OpenSSL 3.5, distributed under the Apache License 2.0, which is compatible with the GNU GPL version 3: it needs no additional
+permission.
+
 If you modify this Program, or any covered work, by linking or combining it with the OpenSSL library (or a modified version of
 that library) of the 1.1.1 series, containing parts covered by the terms of the OpenSSL License and the SSLeay License, the
 licensors of this Program grant you additional permission to convey the resulting work. Corresponding Source for a non-source

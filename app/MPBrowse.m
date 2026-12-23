@@ -2,9 +2,14 @@
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPBrowse.h"
 #import "MPConnection.h"
+#import "MPDownloads.h"
+#import "MPDownloadsUI.h"
+#import "MPGoTo.h"
 #import "MPImages.h"
 #import "MPLanguage.h"
 #import "MPPlayback.h"
+#import "MPPlaylists.h"
+#import "MPRating.h"
 #import "MPRow.h"
 #import "MPTheme.h"
 
@@ -37,12 +42,28 @@ NSDictionary *MPItemFromMetadata(id m)
         [d setObject:[NSNumber numberWithInt:[MPStr(MPGet(media, @"bitrate")) intValue]] forKey:@"br"];
         [d setObject:[NSNumber numberWithLongLong:[MPStr(MPGet(m, @"duration")) longLongValue]] forKey:@"dur"];
         [d setObject:MPStr(MPGet(m, @"index")) forKey:@"idx"];
+        // an entry of an ordinary playlist: what removing and reordering refer to
+        if (MPSafeKey(MPStr(MPGet(m, @"playlistItemID")))) [d setObject:MPStr(MPGet(m, @"playlistItemID")) forKey:@"pid"];
+        [d setObject:[NSNumber numberWithLongLong:[MPStr(MPGet(part, @"size")) longLongValue]] forKey:@"size"];
+        [d setObject:MPStr(MPGet(m, @"parentRatingKey")) forKey:@"pk"];
+        [d setObject:MPStr(MPGet(m, @"grandparentRatingKey")) forKey:@"gk"];
+        NSString *rate = MPStr(MPGet(m, @"userRating"));
+        if ([rate length]) [d setObject:[NSNumber numberWithFloat:[rate floatValue]] forKey:@"rate"];
+        // loudness of the audio stream, when the server happens to send it
+        for (id st in MPArray(MPGet(part, @"Stream"))) {
+            if ([MPStr(MPGet(st, @"streamType")) intValue] != 2) continue;
+            NSArray *rg = [NSArray arrayWithObjects:MPStr(MPGet(st, @"gain")), MPStr(MPGet(st, @"peak")),
+                           MPStr(MPGet(st, @"albumGain")), MPStr(MPGet(st, @"albumPeak")), nil];
+            if (![[rg componentsJoinedByString:@""] isEqualToString:@""]) [d setObject:rg forKey:@"rg"];
+            break;
+        }
     } else if ([type isEqualToString:@"album"]) {
         NSString *year = MPStr(MPGet(m, @"year"));
         [d setObject:MPStr(MPGet(m, @"parentTitle")) forKey:@"a"];
         [d setObject:year forKey:@"year"];
     } else if ([type isEqualToString:@"playlist"]) {
         [d setObject:MPStr(MPGet(m, @"leafCount")) forKey:@"count"];
+        if ([MPStr(MPGet(m, @"smart")) intValue]) [d setObject:@"1" forKey:@"smart"];
     } else if (![type isEqualToString:@"artist"]) return nil;
     return d;
 }
@@ -122,24 +143,39 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
     [[MPPlayback shared] playTracks:tracks index:index];
 }
 
-@interface MPAlbumController : MPListController
-@property (nonatomic, strong) NSDictionary *item;
-@end
-
-@interface MPListController ()
-- (long)total;
-- (NSString *)resolvedPath;
-@end
-
 // albums of an artist, with shuffle over all their tracks
 @interface MPArtistController : MPListController
 @property (nonatomic, copy) NSString *key;
 @end
 
+UIViewController *MPControllerFor(NSDictionary *d)
+{
+    NSString *type = [d objectForKey:@"type"], *k = [d objectForKey:@"k"], *title = [d objectForKey:@"t"];
+    if ([d objectForKey:@"sid"] && ![type isEqualToString:@"artist"])       // an album on the device
+        return [[MPDownloadsController alloc] initWithCollection:d];
+    if ([type isEqualToString:@"artist"]) {
+        MPArtistController *c = [[MPArtistController alloc] initWithPath:[NSString stringWithFormat:@"/library/metadata/%@/children", k]
+                                                                   title:title];
+        c.key = k;
+        return c;
+    }
+    BOOL album = [type isEqualToString:@"album"];
+    BOOL editable = [type isEqualToString:@"playlist"] && ![d objectForKey:@"path"] && ![[d objectForKey:@"smart"] boolValue];
+    MPAlbumController *c = [[editable ? [MPPlaylistController class] : [MPAlbumController class] alloc] initWithPath:album
+        ? [NSString stringWithFormat:@"/library/metadata/%@/children", k]
+        : [NSString stringWithFormat:@"/playlists/%@/items", k] title:title];
+    c.item = d;
+    c.loadAll = YES;
+    c.numbered = album;
+    return c;
+}
+
 #pragma mark - base
 
 @implementation MPTableController {
     NSDictionary *_sheetItem;
+    NSArray *_sheetActions;
+    NSString *_marks;
 }
 
 - (NSArray *)itemsInSection:(NSInteger)section { return [NSArray array]; }
@@ -153,6 +189,7 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(connectionChanged) name:MPConnectionChanged object:nil];
     [nc addObserver:self.tableView selector:@selector(reloadData) name:MPPlaybackChanged object:nil];
+    [nc addObserver:self selector:@selector(downloadsChanged) name:MPDownloadsChanged object:nil];
     UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(longPress:)];
     [self.tableView addGestureRecognizer:lp];
 }
@@ -165,6 +202,18 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
 
 - (BOOL)shouldAutorotateToInterfaceOrientation:(UIInterfaceOrientation)o { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad || o == UIInterfaceOrientationPortrait; }
 - (void)connectionChanged { if ([MPConnection shared].server) [self connectionReady]; }
+
+// progress arrives about once a second: redraw only when something on screen changed, so touches are not interrupted
+- (void)downloadsChanged
+{
+    if (self.tableView.editing) return;
+    NSMutableString *marks = [NSMutableString string];
+    for (NSIndexPath *ip in [self.tableView indexPathsForVisibleRows])
+        [marks appendFormat:@"%@|", [[MPDownloads shared] markFor:[self itemAt:ip]] ?: @""];
+    if ([marks isEqualToString:_marks]) return;
+    _marks = marks;
+    [self.tableView reloadData];
+}
 
 - (NSDictionary *)itemAt:(NSIndexPath *)ip
 {
@@ -197,6 +246,8 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
         icon = @"playlist";
         sub = MPPlural(@"tracks.count", [[d objectForKey:@"count"] intValue]);
     }
+    NSString *mark = [[MPDownloads shared] markFor:d];
+    if (mark) detail = detail ? [NSString stringWithFormat:@"%@  %@", mark, detail] : mark;
     [row setTitle:[d objectForKey:@"t"] subtitle:sub detail:detail thumb:thumb number:number placeholder:icon current:current];
     if ([type isEqualToString:@"track"]) {
         UIButton *b = (UIButton *)row.accessoryView;
@@ -245,34 +296,38 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
 
 - (void)open:(NSDictionary *)d in:(NSArray *)items
 {
-    NSString *type = [d objectForKey:@"type"], *k = [d objectForKey:@"k"], *title = [d objectForKey:@"t"];
+    NSString *type = [d objectForKey:@"type"];
     [self.view endEditing:YES];
     if ([type isEqualToString:@"track"]) {
         MPPlayFrom(items, d);
         [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
-    } else if ([type isEqualToString:@"artist"]) {
-        MPArtistController *c = [[MPArtistController alloc] initWithPath:[NSString stringWithFormat:@"/library/metadata/%@/children", k]
-                                                                   title:title];
-        c.key = k;
-        [self.navigationController pushViewController:c animated:YES];
-    } else {
-        BOOL album = [type isEqualToString:@"album"];
-        MPListController *c = [[MPAlbumController alloc] initWithPath:album
-            ? [NSString stringWithFormat:@"/library/metadata/%@/children", k]
-            : [NSString stringWithFormat:@"/playlists/%@/items", k] title:title];
-        ((MPAlbumController *)c).item = d;
-        c.loadAll = YES;
-        c.numbered = album;
-        [self.navigationController pushViewController:c animated:YES];
-    }
+    } else [self.navigationController pushViewController:MPControllerFor(d) animated:YES];
 }
 
 - (void)showActions:(NSDictionary *)d
 {
     if (!d) return;
     _sheetItem = d;
-    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[d objectForKey:@"t"] delegate:self cancelButtonTitle:L(@"cancel")
-        destructiveButtonTitle:nil otherButtonTitles:L(@"queue.playNow"), L(@"queue.playNext"), L(@"queue.add"), nil];
+    // the menu depends on the item: each button is named, its position means nothing
+    NSString *type = [d objectForKey:@"type"];
+    NSMutableArray *actions = [NSMutableArray arrayWithObjects:@"queue.playNow", @"queue.playNext", @"queue.add", nil];
+    if ([type isEqualToString:@"track"])
+        [actions addObjectsFromArray:[NSArray arrayWithObjects:@"goto.album", @"goto.artist", @"rating.rate", nil]];
+    if (![type isEqualToString:@"artist"])
+        [actions addObject:[[MPDownloads shared] contains:d] ? @"dl.remove" : @"dl.download"];
+    if ([type isEqualToString:@"track"] || [type isEqualToString:@"album"]) [actions addObject:@"playlist.add"];
+    // what is stored on the device ("sid") is not edited: the server's list is
+    if ([type isEqualToString:@"playlist"] && ![d objectForKey:@"path"] && ![d objectForKey:@"sid"] &&
+        ![[d objectForKey:@"smart"] boolValue])
+        [actions addObjectsFromArray:[NSArray arrayWithObjects:@"playlist.rename", @"playlist.delete", nil]];
+    if ([type isEqualToString:@"playlist"] && [[MPDownloads shared] contains:d] &&
+        (![d objectForKey:@"sid"] || [[d objectForKey:@"sid"] isEqualToString:[MPDownloads serverId]]))
+        [actions addObject:@"dl.update"];
+    _sheetActions = actions;
+    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[d objectForKey:@"t"] delegate:self cancelButtonTitle:nil
+        destructiveButtonTitle:nil otherButtonTitles:nil];
+    for (NSString *a in actions) [s addButtonWithTitle:L(a)];
+    s.cancelButtonIndex = [s addButtonWithTitle:L(@"cancel")];     // stays last
     s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
     [s showInView:self.view.window.rootViewController.view];
 }
@@ -295,12 +350,30 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
     NSDictionary *d = _sheetItem;
     _sheetItem = nil;
     if (i == s.cancelButtonIndex || i < 0 || !d) return;
-    NSInteger what = i - s.firstOtherButtonIndex;
+    if (i >= (NSInteger)[_sheetActions count]) return;
+    NSString *what = [_sheetActions objectAtIndex:i];
+    if ([what isEqualToString:@"dl.download"]) { [[MPDownloads shared] download:d]; return; }
+    if ([what isEqualToString:@"dl.remove"]) { [[MPDownloads shared] remove:d]; return; }
+    if ([what isEqualToString:@"dl.update"]) { [[MPDownloads shared] download:d]; return; }
+    if ([what isEqualToString:@"playlist.add"]) { [MPPlaylists addItem:d]; return; }
+    if ([what isEqualToString:@"playlist.rename"]) {    // once this menu is gone
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 2 / 5), dispatch_get_main_queue(),
+                       ^{ [MPPlaylists rename:d]; });
+        return;
+    }
+    if ([what isEqualToString:@"playlist.delete"]) { [MPPlaylists remove:d]; return; }
+    if ([what hasPrefix:@"goto."]) { MPGoTo(d, [what isEqualToString:@"goto.artist"]); return; }
+    if ([what isEqualToString:@"rating.rate"]) {       // once this menu is gone
+        UIView *v = self.view.window.rootViewController.view;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 2 / 5), dispatch_get_main_queue(),
+                       ^{ [MPRating choose:d from:v]; });
+        return;
+    }
     void (^apply)(NSArray *) = ^(NSArray *tracks) {
         MPPlayback *p = [MPPlayback shared];
         if (![tracks count]) return;
-        if (what == 1) [p playNext:tracks];
-        else if (what == 2) [p addToQueue:tracks];
+        if ([what isEqualToString:@"queue.playNext"]) [p playNext:tracks];
+        else if ([what isEqualToString:@"queue.add"]) [p addToQueue:tracks];
         else if (![[d objectForKey:@"type"] isEqualToString:@"track"] || p.currentItem < 0) [p playTracks:tracks index:0];
         else {                                     // a single track: it is inserted and jumped to, the queue stays
             [p playNext:tracks];
@@ -455,20 +528,28 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
     [h addSubview:_cover];
     UILabel *title = MPLabel(CGRectMake(130, 12, w - 140, 58), 17, YES, MPTextColor());
     title.numberOfLines = 3;
+    title.tag = MPAlbumTitleTag;
     title.text = [_item objectForKey:@"t"];
     title.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [h addSubview:title];
     UILabel *sub = MPLabel(CGRectMake(130, 74, w - 140, 42), 13, NO, MPSubColor());
     sub.numberOfLines = 2;
+    sub.tag = MPAlbumSubtitleTag;
     sub.text = album ? [NSString stringWithFormat:@"%@\n%@", [_item objectForKey:@"a"] ?: @"", [_item objectForKey:@"year"] ?: @""]
                      : MPPlural(@"tracks.count", [[_item objectForKey:@"count"] intValue]);
     sub.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [h addSubview:sub];
     UIButton *play = MPBigButton(L(@"play"), YES), *shuffle = MPBigButton(L(@"shuffle"), NO);
-    play.frame = CGRectMake(10, 130, (w - 30) / 2, 38);
-    shuffle.frame = CGRectMake(20 + (w - 30) / 2, 130, (w - 30) / 2, 38);
+    CGFloat bw = floor((w - 36) / 3);
+    play.frame = CGRectMake(10, 130, bw, 38);
+    shuffle.frame = CGRectMake(18 + bw, 130, bw, 38);
     play.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin;
-    shuffle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+    shuffle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin |
+                               UIViewAutoresizingFlexibleRightMargin;
+    MPDownloadButton *get = [MPDownloadButton buttonFor:_item];
+    get.frame = CGRectMake(26 + 2 * bw, 130, bw, 38);
+    get.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
+    [h addSubview:get];
     [play addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
     [shuffle addTarget:self action:@selector(shuffleAll) forControlEvents:UIControlEventTouchUpInside];
     [h addSubview:play];
@@ -586,11 +667,11 @@ static NSString *MPSongsPath(NSInteger sort)
 
 - (void)open:(NSDictionary *)d in:(NSArray *)items
 {
-    NSUInteger at = [items indexOfObjectIdenticalTo:d];
-    if (at == NSNotFound) return;
-    NSArray *first = [items subarrayWithRange:NSMakeRange(at, MIN((NSUInteger)QUEUE_FIRST, [items count] - at))];
+    long at = 0;
+    NSArray *first = [self runFrom:d max:QUEUE_FIRST at:&at];
+    if (![first count]) return;
     [[MPPlayback shared] playTracks:first index:0 continuing:[self resolvedPath]
-                                 at:(long)(at + [first count]) total:[self total]];
+                                 at:at + (long)[first count] total:[self total]];
     [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
 }
 @end

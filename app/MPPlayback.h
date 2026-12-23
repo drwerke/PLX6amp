@@ -4,6 +4,18 @@
 #import "MPCore.h"
 #include "mp_player.h"
 
+@class MPServer;
+// format of a track: its decoder if it can be played as it is at quality kbps (0 = original), otherwise NULL
+const mp_codec *MPDirectCodec(NSDictionary *track, int kbps);
+// address of a track on the server (also used for downloads; any thread). attempt > 0 asks for conversion.
+// 1 = ready, -1 = refused, -2 = network
+// loudness sent by the server, merged into what rg already has
+void MPServerGains(NSDictionary *t, mp_rg *rg);
+// address of the original whose tags can be read alone, nil if none; kind = MP_TAGS_*
+NSString *MPOriginalTagsURL(NSDictionary *t, MPServer *srv, int *kind);
+int MPResolveTrack(NSDictionary *track, MPServer *srv, int kbps, int attempt, long long startMs, NSString *session,
+                   mp_track *out, int *cancel);
+
 extern NSString *const MPPlaybackChanged;     // track or state
 extern NSString *const MPQueueChanged;
 
@@ -42,5 +54,8 @@ extern NSString *const MPQueueChanged;
 - (NSString *)formatText;                                 // "Original FLAC", "MP3 320"...
 - (NSString *)statsText;
 - (void)saveState;
+// sleep timer: fade to silence in ms (0 = full volume again); pause before the next track
+- (void)fadeOut:(int)ms;
+- (void)stopAfterTrack:(BOOL)on;
 - (void)clear;                                            // signing out
 @end

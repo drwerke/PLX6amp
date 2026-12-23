@@ -2,8 +2,11 @@
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPSettings.h"
 #import "MPConnection.h"
+#import "MPDownloadsUI.h"
 #import "MPImages.h"
 #import "MPLanguage.h"
+#import "MPLevelling.h"
+#import "MPEqualizer.h"
 #import "MPPlayback.h"
 #import "MPTheme.h"
 
@@ -459,7 +462,7 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 5; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? 3 : s == 1 || s == 2 ? 2 : s == 3 ? 3 : 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 3 ? 3 : s == 1 ? 6 : s == 2 ? 2 : 1; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s
 {
     NSString *const keys[] = { @"settings.server", @"settings.quality", @"settings.covers", @"settings.about", @"settings.account" };
@@ -497,6 +500,14 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
             for (NSDictionary *s in c.sections) if ([[s objectForKey:@"key"] isEqualToString:c.section]) title = [s objectForKey:@"title"];
             cell = MPCell(tv, L(@"settings.library"), title);
         } else cell = MPCell(tv, L(@"settings.change"), nil);
+    } else if (ip.section == 1 && ip.row == 2) {
+        cell = MPCell(tv, L(@"gain.title"), MPLevellingSummary());
+    } else if (ip.section == 1 && ip.row == 3) {
+        cell = MPCell(tv, L(@"menu.downloads"), nil);
+    } else if (ip.section == 1 && ip.row == 4) {
+        cell = MPCell(tv, L(@"eq.title"), MPEqualizerSummary());
+    } else if (ip.section == 1 && ip.row == 5) {
+        cell = MPCell(tv, L(@"xfade.title"), MPCrossfadeName(MPCrossfadeSeconds()));
     } else if (ip.section == 1) {
         cell = MPCell(tv, L(ip.row ? @"settings.away" : @"settings.home"),
                       MPQualityName([d integerForKey:ip.row ? @"qualityAway" : @"qualityHome"]));
@@ -554,6 +565,27 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
             [self choice:L(@"settings.library") labels:[c.sections valueForKey:@"title"] values:[c.sections valueForKey:@"key"]
                 selected:c.section warn:nil pick:^(id v) { [c useSection:v]; }];
         } else if (ip.row == 2) [MPSetupController presentFrom:self.view.window.rootViewController];
+    } else if (ip.section == 1 && ip.row == 2) {
+        [self.navigationController pushViewController:[MPLevellingController new] animated:YES];
+    } else if (ip.section == 1 && ip.row == 3) {
+        [self.navigationController pushViewController:[MPDownloadSettingsController new] animated:YES];
+    } else if (ip.section == 1 && ip.row == 4) {
+        [self.navigationController pushViewController:[MPEqualizerController new] animated:YES];
+    } else if (ip.section == 1 && ip.row == 5) {
+        NSMutableArray *names = [NSMutableArray array], *values = [NSMutableArray array];
+        static const int seconds[] = { 0, 2, 3, 4, 5, 6, 8, 10, 12 };
+        for (int i = 0; i < 9; i++) {
+            [names addObject:MPCrossfadeName(seconds[i])];
+            [values addObject:[NSNumber numberWithInt:seconds[i]]];
+        }
+        MPChoiceController *fade = [MPChoiceController new];
+        fade.title = L(@"xfade.title");
+        fade.labels = names;
+        fade.values = values;
+        fade.selected = [NSNumber numberWithInt:MPCrossfadeSeconds()];
+        fade.note = L(@"xfade.note");
+        fade.pick = ^(id v) { MPSetCrossfadeSeconds([v intValue]); };
+        [self.navigationController pushViewController:fade animated:YES];
     } else if (ip.section == 1) {
         NSString *key = ip.row ? @"qualityAway" : @"qualityHome";
         NSMutableArray *names = [NSMutableArray array];

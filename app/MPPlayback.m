@@ -1,13 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPPlayback.h"
+#import "MPEqualizer.h"
 #import "MPBrowse.h"
 #import "MPConnection.h"
+#import "MPDownloads.h"
 #import "MPImages.h"
+#import "MPLevelling.h"
+#import "MPSleep.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
+#include <malloc/malloc.h>
 #include "mp_flac.h"
 #include "mp_ios.h"
+#include "mp_net.h"
 #include "mp_queue.h"
 #include "mp_shuffle.h"
 
@@ -16,6 +22,7 @@ NSString *const MPQueueChanged = @"MPQueueChanged";
 
 static int MPResolveC(void *ctx, int item, long long startMs, int attempt, mp_track *out, int *cancel);
 static int MPNextC(void *ctx, int item);
+static int MPInAlbumC(void *ctx, int item);
 
 static int MPQualityFor(MPServer *s)     // 0 = original, otherwise MP3 kbps
 {
@@ -24,7 +31,7 @@ static int MPQualityFor(MPServer *s)     // 0 = original, otherwise MP3 kbps
 }
 
 // Format of a track: direct if the decoder can handle it and the chosen quality allows it.
-static const mp_codec *MPDirectCodec(NSDictionary *t, int kbps)
+const mp_codec *MPDirectCodec(NSDictionary *t, int kbps)
 {
     NSString *codec = [t objectForKey:@"codec"], *cont = [t objectForKey:@"cont"];
     int br = [[t objectForKey:@"br"] intValue];
@@ -36,6 +43,97 @@ static const mp_codec *MPDirectCodec(NSDictionary *t, int kbps)
         return [cont isEqualToString:@"aac"] ? &mp_codec_aac :
                [cont isEqualToString:@"mp4"] || [cont isEqualToString:@"m4a"] ? &mp_codec_m4a : NULL;
     return NULL;
+}
+
+// loudness as sent by the server with the metadata: gain, peak, album gain, album peak. Fills what rg lacks.
+void MPServerGains(NSDictionary *t, mp_rg *rg)
+{
+    mp_rg sent;
+    memset(&sent, 0, sizeof sent);
+    NSArray *values = [t objectForKey:@"rg"];
+    for (NSUInteger i = 0; i < [values count] && i < 4; i++) {
+        const char *v = [MPStr([values objectAtIndex:i]) UTF8String] ?: "";
+        mp_rg_value(&sent, 1u << i, v, strlen(v));
+    }
+    mp_rg_merge(rg, &sent);
+}
+
+// the original file of a track, when its tags can be read on their own (kind: MP_TAGS_*)
+NSString *MPOriginalTagsURL(NSDictionary *t, MPServer *srv, int *kind)
+{
+    NSString *codec = [t objectForKey:@"codec"], *cont = [t objectForKey:@"cont"], *part = [t objectForKey:@"part"];
+    *kind = [codec isEqualToString:@"flac"] && [cont isEqualToString:@"flac"] ? MP_TAGS_FLAC
+        : [codec isEqualToString:@"mp3"] ? MP_TAGS_MP3 : 0;
+    if (!*kind || ![part hasPrefix:@"/"]) { *kind = 0; return nil; }
+    return [srv.base stringByAppendingString:part];
+}
+
+int MPResolveTrack(NSDictionary *t, MPServer *srv, int kbps, int attempt, long long startMs, NSString *session,
+                   mp_track *out, int *cancel)
+{
+    NSString *key = [t objectForKey:@"k"], *url, *headers = MPHeaders(srv.token);
+    const mp_codec *direct = attempt ? NULL : MPDirectCodec(t, kbps);
+    out->duration_ms = [[t objectForKey:@"dur"] longLongValue];
+    if (direct && startMs > 0 && !direct->seek) direct = NULL;    // seeking is done by asking the server
+    MPServerGains(t, &out->rg);
+    // a converted FLAC loses its tags: the engine reads them from the start of the original
+    int tags = 0;
+    NSString *original = direct ? nil : MPOriginalTagsURL(t, srv, &tags);
+    if (tags == MP_TAGS_FLAC && MPLevellingConfig().mode != MP_GAIN_OFF &&
+        [original lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < sizeof out->tags_url)
+        strlcpy(out->tags_url, [original UTF8String], sizeof out->tags_url);
+    if (direct) {
+        url = [srv.base stringByAppendingString:[t objectForKey:@"part"]];
+        out->codec = direct;
+        out->fallback = 1;
+    } else {
+        if (!kbps) kbps = 320;
+        out->codec = &mp_codec_mp3;
+        out->at_offset = 1;
+        // Query of /music/:/transcode/universal/{decision,start}, in the order in which the API specification lists them.
+        // The profile directive follows the "Profile Augmentations" grammar; the server needs Platform=Generic for it.
+        NSString *profile = @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
+        NSArray *params = [NSArray arrayWithObjects:
+            @"directPlay", @"0",
+            @"directStream", @"0",
+            @"hasMDE", @"1",
+            @"mediaIndex", @"0",
+            @"musicBitrate", [NSString stringWithFormat:@"%d", kbps],
+            @"partIndex", @"0",
+            @"path", [@"/library/metadata/" stringByAppendingString:key],
+            @"protocol", @"http",
+            @"X-Plex-Client-Identifier", MPClientId(),
+            @"X-Plex-Client-Profile-Extra", profile,
+            @"X-Plex-Platform", @"Generic",
+            @"X-Plex-Product", MPAppName(),
+            @"X-Plex-Session-Identifier", session,
+            @"session", [[NSUUID UUID] UUIDString], nil];
+        NSMutableArray *pairs = [NSMutableArray array];
+        for (NSUInteger i = 0; i + 1 < [params count]; i += 2)
+            [pairs addObject:[NSString stringWithFormat:@"%@=%@", [params objectAtIndex:i], MPEscape([params objectAtIndex:i + 1])]];
+        NSString *query = [pairs componentsJoinedByString:@"&"];
+        if (startMs >= 1000) query = [query stringByAppendingFormat:@"&offset=%lld", startMs / 1000];
+        // the usual headers say Platform=iOS: transcoding needs Generic
+        headers = [headers stringByReplacingOccurrencesOfString:@"X-Plex-Platform: iOS" withString:@"X-Plex-Platform: Generic"];
+        int status = 0;
+        id json = MPRequestCancel(@"server (decision)", @"GET",
+            [NSString stringWithFormat:@"%@/music/:/transcode/universal/decision?%@", srv.base, query], headers, cancel, &status);
+        NSDictionary *mc = MPGet(json, @"MediaContainer");
+        if (!mc) return status ? -1 : -2;
+        int general = [MPStr(MPGet(mc, @"generalDecisionCode")) intValue], tc = [MPStr(MPGet(mc, @"transcodeDecisionCode")) intValue];
+        if (general >= 2000 || tc >= 2000) {
+            MPDiag(@"decision refused: general %d, transcode %d", general, tc);
+            return -1;
+        }
+        url = [NSString stringWithFormat:@"%@/music/:/transcode/universal/start.mp3?%@", srv.base, query];
+    }
+    if ([url lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->url ||
+        [headers lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->headers) return -1;
+    strlcpy(out->url, [url UTF8String], sizeof out->url);
+    strlcpy(out->headers, [headers UTF8String], sizeof out->headers);
+    MPDiag(@"opening track: %@ (original %@), from %lld s", direct ? @"direct" : [NSString stringWithFormat:@"MP3 %d", kbps],
+           [t objectForKey:@"codec"], startMs / 1000);
+    return 1;
 }
 
 #define HISTORY 50      // past tracks kept in the queue while it is being refilled
@@ -68,11 +166,14 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     NSMutableDictionary *_tracks;
     MPServer *_server;
     NSString *_session, *_base;
+    NSString *_sid;                 // server identifier for the downloads, under _lock
     NSTimer *_timer;
     long long _pos, _lastPos;
+    long long _cpuMark, _audioMark;    // engine counters at the previous diagnostics report
     int _ticks, _retries;
     uint32_t _loggedErrors, _loggedUnder;
     BOOL _loaded, _interrupted, _wantResume;
+    BOOL _connecting;               // lastError says that the search for the server is still going on
     UIImage *_art;
     NSString *_artThumb;
     UIBackgroundTaskIdentifier _task;
@@ -104,6 +205,9 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
         [nc addObserver:self selector:@selector(interrupted:) name:AVAudioSessionInterruptionNotification object:nil];
         [nc addObserver:self selector:@selector(routeChanged:) name:AVAudioSessionRouteChangeNotification object:nil];
         [nc addObserver:self selector:@selector(connectionChanged) name:MPConnectionChanged object:nil];
+        _sid = [MPDownloads serverId];
+        [nc addObserver:self selector:@selector(applyGain) name:MPLevellingChanged object:nil];
+        [nc addObserver:self selector:@selector(applyEffects) name:MPEffectsChanged object:nil];
         [self restore];
     }
     return self;
@@ -116,66 +220,15 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     [_lock lock];
     NSDictionary *t = [_tracks objectForKey:[NSNumber numberWithInt:item]];
     MPServer *srv = _server;
+    NSString *sid = _sid;
     [_lock unlock];
-    if (!srv) return -2;
     if (!t) return -1;
-    NSString *key = [t objectForKey:@"k"], *url, *headers = MPHeaders(srv.token);
-    int kbps = MPQualityFor(srv);
-    const mp_codec *direct = attempt ? NULL : MPDirectCodec(t, kbps);
-    out->duration_ms = [[t objectForKey:@"dur"] longLongValue];
-    if (direct && startMs > 0 && !direct->seek) direct = NULL;    // seeking is done by asking the server
-    if (direct) {
-        url = [srv.base stringByAppendingString:[t objectForKey:@"part"]];
-        out->codec = direct;
-        out->fallback = 1;
-    } else {
-        if (!kbps) kbps = 320;
-        out->codec = &mp_codec_mp3;
-        out->at_offset = 1;
-        // Query of /music/:/transcode/universal/{decision,start}, in the order in which the API specification lists them.
-        // The profile directive follows the "Profile Augmentations" grammar; the server needs Platform=Generic for it.
-        NSString *profile = @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
-        NSArray *params = [NSArray arrayWithObjects:
-            @"directPlay", @"0",
-            @"directStream", @"0",
-            @"hasMDE", @"1",
-            @"mediaIndex", @"0",
-            @"musicBitrate", [NSString stringWithFormat:@"%d", kbps],
-            @"partIndex", @"0",
-            @"path", [@"/library/metadata/" stringByAppendingString:key],
-            @"protocol", @"http",
-            @"X-Plex-Client-Identifier", MPClientId(),
-            @"X-Plex-Client-Profile-Extra", profile,
-            @"X-Plex-Platform", @"Generic",
-            @"X-Plex-Product", MPAppName(),
-            @"X-Plex-Session-Identifier", _session,
-            @"session", [[NSUUID UUID] UUIDString], nil];
-        NSMutableArray *pairs = [NSMutableArray array];
-        for (NSUInteger i = 0; i + 1 < [params count]; i += 2)
-            [pairs addObject:[NSString stringWithFormat:@"%@=%@", [params objectAtIndex:i], MPEscape([params objectAtIndex:i + 1])]];
-        NSString *query = [pairs componentsJoinedByString:@"&"];
-        if (startMs >= 1000) query = [query stringByAppendingFormat:@"&offset=%lld", startMs / 1000];
-        // the usual headers say Platform=iOS: transcoding needs Generic
-        headers = [headers stringByReplacingOccurrencesOfString:@"X-Plex-Platform: iOS" withString:@"X-Plex-Platform: Generic"];
-        int status = 0;
-        id json = MPRequestCancel(@"server (decision)", @"GET",
-            [NSString stringWithFormat:@"%@/music/:/transcode/universal/decision?%@", srv.base, query], headers, cancel, &status);
-        NSDictionary *mc = MPGet(json, @"MediaContainer");
-        if (!mc) return status ? -1 : -2;
-        int general = [MPStr(MPGet(mc, @"generalDecisionCode")) intValue], tc = [MPStr(MPGet(mc, @"transcodeDecisionCode")) intValue];
-        if (general >= 2000 || tc >= 2000) {
-            MPDiag(@"decision refused: general %d, transcode %d", general, tc);
-            return -1;
-        }
-        url = [NSString stringWithFormat:@"%@/music/:/transcode/universal/start.mp3?%@", srv.base, query];
-    }
-    if ([url lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->url ||
-        [headers lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->headers) return -1;
-    strlcpy(out->url, [url UTF8String], sizeof out->url);
-    strlcpy(out->headers, [headers UTF8String], sizeof out->headers);
-    MPDiag(@"opening track: %@ (original %@), from %lld s", direct ? @"direct" : [NSString stringWithFormat:@"MP3 %d", kbps],
-           [t objectForKey:@"codec"], startMs / 1000);
-    return 1;
+    // a downloaded file is used whenever there is one, with or without a server
+    if (!attempt && [[MPDownloads shared] resolveLocal:t start:startMs into:out canFallBack:srv != nil]) return 1;
+    [[MPDownloads shared] hold:YES];     // the stream and its tags come before any download
+    if (!srv) return -2;
+    if ([t objectForKey:@"sid"] && ![[t objectForKey:@"sid"] isEqualToString:sid]) return -1;    // another server's
+    return MPResolveTrack(t, srv, MPQualityFor(srv), attempt, startMs, _session, out, cancel);
 }
 
 - (int)nextItemAfter:(int)item
@@ -194,6 +247,69 @@ static int MPResolveC(void *ctx, int item, long long startMs, int attempt, mp_tr
 static int MPNextC(void *ctx, int item)
 {
     @autoreleasepool { return [(__bridge MPPlayback *)ctx nextItemAfter:item]; }
+}
+
+#pragma mark - volume levelling and sleep timer
+
+// is the item heard as part of its album, in order? (main and decoding thread)
+- (BOOL)inAlbum:(int)item
+{
+    NSString *album[3] = { nil, nil, nil };
+    int index[3] = { 0, 0, 0 };
+    [_lock lock];
+    int pos = mp_queue_pos(_q, item), shuffle = mp_queue_shuffle(_q);
+    for (int i = 0; i < 3 && pos >= 0; i++) {                  // previous, this one, next
+        NSDictionary *t = [_tracks objectForKey:[NSNumber numberWithInt:mp_queue_at(_q, pos + i - 1)]];
+        album[i] = [[t objectForKey:@"pk"] length] ? [t objectForKey:@"pk"] : [t objectForKey:@"al"];
+        index[i] = [[t objectForKey:@"idx"] intValue];
+    }
+    [_lock unlock];
+    return mp_gain_in_album(shuffle, [album[1] UTF8String], index[1], [album[0] UTF8String], index[0],
+                            [album[2] UTF8String], index[2]) != 0;
+}
+
+static int MPInAlbumC(void *ctx, int item)
+{
+    @autoreleasepool { return [(__bridge MPPlayback *)ctx inAlbum:item]; }
+}
+
+- (void)applyGain
+{
+    if (!_player) return;
+    mp_gain_cfg c = MPLevellingConfig();
+    mp_player_set_gain(_player, &c, MPInAlbumC);
+}
+
+- (void)fadeOut:(int)ms { if (_player) mp_player_fade(_player, ms); }
+- (void)stopAfterTrack:(BOOL)on { if (_player) mp_player_stop_after_track(_player, on); }
+
+#pragma mark - equaliser and crossfade
+
+// crossfade, except between consecutive tracks of an album heard in order, which stay gapless (any thread)
+- (BOOL)mayFade:(int)from to:(int)to
+{
+    [_lock lock];
+    int shuffle = mp_queue_shuffle(_q);
+    NSDictionary *a = [_tracks objectForKey:[NSNumber numberWithInt:from]];
+    NSDictionary *b = [_tracks objectForKey:[NSNumber numberWithInt:to]];
+    [_lock unlock];
+    NSString *albumA = [[a objectForKey:@"pk"] length] ? [a objectForKey:@"pk"] : [a objectForKey:@"al"];
+    NSString *albumB = [[b objectForKey:@"pk"] length] ? [b objectForKey:@"pk"] : [b objectForKey:@"al"];
+    if (shuffle || ![albumA length] || ![albumA isEqualToString:albumB]) return YES;
+    int i = [[a objectForKey:@"idx"] intValue], j = [[b objectForKey:@"idx"] intValue];
+    return i && j && j != i + 1 && j != 1;                  // track 1 after the last one: the next disc
+}
+
+static int MPFadeC(void *ctx, int from, int to)
+{
+    @autoreleasepool { return [(__bridge MPPlayback *)ctx mayFade:from to:to] != NO; }
+}
+
+- (void)applyEffects
+{
+    if (!_player) return;
+    MPEqualizerApply(_player);
+    mp_player_set_crossfade(_player, MPCrossfadeSeconds() * 1000, MPFadeC);
 }
 
 #pragma mark - state
@@ -246,6 +362,7 @@ static int MPNextC(void *ctx, int item)
     MPServer *srv = [MPConnection shared].server;
     int kbps = MPQualityFor(srv);
     NSString *codec = [[t objectForKey:@"codec"] uppercaseString];
+    if ([[MPDownloads shared] hasTrack:t]) return [NSString stringWithFormat:L(@"format.local"), codec];
     if (srv && !MPDirectCodec(t, kbps)) return [NSString stringWithFormat:L(@"format.converted"), codec, kbps ?: 320];
     return [NSString stringWithFormat:L(@"format.original"), codec];
 }
@@ -254,8 +371,22 @@ static int MPNextC(void *ctx, int item)
 {
     mp_status s = [self engineStatus];
     double cpu = s.audio_us > 0 ? 100.0 * s.cpu_us / s.audio_us : 0;
-    return [NSString stringWithFormat:@"decoder CPU %.1f%%, RAM %.1f MB, buffer %.1f s, underruns %u, resumes %u, "
-            "track errors %u", cpu, MPResidentMB(), s.buffered_ms / 1000.0, s.underruns, s.resumes, s.track_errors];
+    double eq = s.eq_audio_us > 0 ? 100.0 * s.eq_us / s.eq_audio_us : 0;
+    // the average since the engine started moves slowly: also what was decoded since the previous report
+    if (s.audio_us < _audioMark) _audioMark = _cpuMark = 0;
+    double recent = s.audio_us > _audioMark ? 100.0 * (s.cpu_us - _cpuMark) / (s.audio_us - _audioMark) : 0;
+    _audioMark = s.audio_us;
+    _cpuMark = s.cpu_us;
+    malloc_statistics_t heap;
+    malloc_zone_statistics(NULL, &heap);    // all zones
+    char net[160];
+    mp_net_stats(net, sizeof net);
+    return [NSString stringWithFormat:@"decoder CPU %.1f%% (recent %.1f%%), equaliser CPU %.1f%%, "
+            "crossfades %u (mixed in %lld ms), RAM %.1f MB, heap %.1f MB, covers %.1f MB, "
+            "tracks %lu, buffer %.1f s, underruns %u, resumes %u, track errors %u, %s", cpu, recent, eq, s.fades, s.mix_us / 1000,
+            MPResidentMB(),
+            heap.size_in_use / 1048576.0, [[MPImages shared] memoryBytes] / 1048576.0, (unsigned long)[_tracks count],
+            s.buffered_ms / 1000.0, s.underruns, s.resumes, s.track_errors, net];
 }
 
 #pragma mark - starting the engine
@@ -307,23 +438,33 @@ static int MPNextC(void *ctx, int item)
     _pos = _lastPos = ms;
     _loaded = NO;
     _lastError = nil;
+    _connecting = NO;
     _wantResume = NO;
     MPServer *srv = [MPConnection shared].server;
-    [_lock lock]; _server = srv; [_lock unlock];
+    NSString *sid = [MPDownloads serverId];
+    [_lock lock]; _server = srv; _sid = sid; [_lock unlock];
     _base = srv.base;
     if (!play || item < 0) {
         _playing = NO;
-    } else if (!srv) {                       // it will start as soon as connected
+    } else if (!srv && ![[MPDownloads shared] hasTrack:[self trackForItem:item]]) {   // it will start as soon as connected
         _playing = NO;
         _wantResume = YES;
-        [self fail:L(@"conn.offline")];
+        if ([[MPConnection shared] searching]) {    // not a failure yet: read before reconnect
+            _connecting = YES;
+            _lastError = L(@"conn.trying");
+            MPDiag(@"playback: waiting for the server");
+        } else [self fail:L(@"conn.offline")];
         [[MPConnection shared] reconnect];
     } else {
         // ring of 2^21 samples = 4 MB, about 23 s; playback resumes after 2 s of buffer
         if (!_player) _player = mp_player_new(MPNetCfg(), MPResolveC, MPNextC, (__bridge void *)self, 1u << 21, 2000);
+        [self applyGain];
+        [self applyEffects];
         _loggedErrors = 0; _loggedUnder = 0;
+        _cpuMark = _audioMark = 0;          // the engine counters start over
         if (!_player || !mp_player_start(_player, item, ms)) { [self fail:L(@"err.memory")]; _playing = NO; }
         else { _loaded = YES; _playing = [self startAudio]; }
+        if (![[MPDownloads shared] hasTrack:[self trackForItem:item]]) [[MPDownloads shared] hold:YES];
     }
     if (_playing || !_wantResume) [self holdAwake:NO];
     if (!_timer) {
@@ -392,6 +533,7 @@ static int MPNextC(void *ctx, int item)
 - (void)queueChanged:(BOOL)reschedule
 {
     if (reschedule && _loaded) mp_player_reschedule(_player);
+    [self applyGain];                        // album or track gain depends on the order
     [self saveQueue];
     [[NSNotificationCenter defaultCenter] postNotificationName:MPQueueChanged object:nil];
 }
@@ -444,6 +586,7 @@ static int MPNextC(void *ctx, int item)
 
 - (void)clear
 {
+    [[MPSleep shared] cancel];
     [self stopEngine];
     [_lock lock];
     mp_queue_free(_q);
@@ -451,7 +594,7 @@ static int MPNextC(void *ctx, int item)
     [_tracks removeAllObjects];
     _server = nil;
     [_lock unlock];
-    _currentItem = -1; _pos = 0; _playing = NO; _wantResume = NO; _lastError = nil;
+    _currentItem = -1; _pos = 0; _playing = NO; _wantResume = NO; _lastError = nil; _connecting = NO;
     [self dropSource];
     [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
     [self queueChanged:NO];
@@ -649,6 +792,7 @@ static int MPNextC(void *ctx, int item)
 {
     _wantResume = _starved = NO;
     [self holdAwake:NO];
+    [[MPDownloads shared] hold:NO];
     if (!_playing) return;
     _pos = [self positionMs];
     mp_audio_stop();
@@ -732,6 +876,7 @@ static int MPNextC(void *ctx, int item)
     NSDictionary *t = [self currentTrack];
     MPServer *srv = [MPConnection shared].server;
     BOOL periodic = [state isEqualToString:@"playing"];
+    if ([t objectForKey:@"sid"] && ![[t objectForKey:@"sid"] isEqualToString:[MPDownloads serverId]]) return;
     if (!t || !srv || !_loaded || (periodic && (busy || [self engineStatus].buffering))) return;
     if (periodic) busy = YES;
     NSString *key = [t objectForKey:@"k"];
@@ -744,14 +889,10 @@ static int MPNextC(void *ctx, int item)
     });
 }
 
+// also without a network: the report is kept until the server can be told
 - (void)scrobble:(NSDictionary *)t
 {
-    MPServer *srv = [MPConnection shared].server;
-    if (!t || !srv) return;
-    NSString *url = [NSString stringWithFormat:@"%@/:/scrobble?identifier=com.plexapp.plugins.library&key=%@", srv.base,
-                     [t objectForKey:@"k"]];
-    NSString *headers = MPHeaders(srv.token);
-    MPRunNet(^{ MPRequest(@"server (scrobble)", @"PUT", url, headers, 0, NULL, NULL); });
+    if (t) [[MPDownloads shared] scrobble:[t objectForKey:@"k"] server:[t objectForKey:@"sid"] ?: [MPDownloads serverId]];
 }
 
 - (BOOL)playedOut:(long long)pos track:(NSDictionary *)t
@@ -763,6 +904,10 @@ static int MPNextC(void *ctx, int item)
 - (void)tick
 {
     [self fill];
+    mp_status h = [self engineStatus];          // listening comes first: downloads wait while the buffer is low
+    [[MPDownloads shared] hold:_playing && _loaded && !h.finished && (h.opening || h.buffered_ms < 12000)];
+    // from the first track that carries loudness data on, those without follow the chosen level
+    if (_player && mp_player_seen_gain(_player)) MPLevellingFound();
     if (!_loaded) return;
     mp_status s = [self engineStatus];
     if (s.track_errors != _loggedErrors) {
@@ -792,6 +937,11 @@ static int MPNextC(void *ctx, int item)
             if (_playing && !s.buffering) _retries = 0;
         }
     }
+    if (_player && mp_player_slept(_player)) {          // sleep timer: the track ended, the next one has not started
+        [self pause];
+        [[MPSleep shared] playbackStopped];
+        return;
+    }
     if (_playing && s.finished) {
         NSDictionary *t = [self currentTrack];
         mp_audio_stop();
@@ -807,7 +957,7 @@ static int MPNextC(void *ctx, int item)
             if ([self playedOut:_lastPos track:t]) [self scrobble:t];
             _pos = _lastPos = 0;
             MPDiag(@"queue finished. %@", [self statsText]);
-            if (_src) { _starved = YES; [self holdAwake:YES]; }      // wait for the next block
+            if (![[MPSleep shared] playbackStopped] && _src) { _starved = YES; [self holdAwake:YES]; }      // wait for the next block
         }
         [self publish];
         [self saveState];
@@ -821,12 +971,20 @@ static int MPNextC(void *ctx, int item)
 - (void)connectionChanged
 {
     MPServer *srv = [MPConnection shared].server;
-    if (!srv || [MPConnection shared].probing) return;
+    if ([MPConnection shared].probing) return;
+    if (_connecting && ![[MPConnection shared] searching]) {    // the search has ended: found (no message) or failed
+        _connecting = NO;
+        _lastError = nil;
+        if (!srv) [self fail:L(@"conn.offline")];
+        [self publish];
+    }
+    if (!srv) return;
     BOOL moved = _base && ![srv.base isEqualToString:_base];
-    [_lock lock]; _server = srv; [_lock unlock];
+    NSString *sid = [MPDownloads serverId];
+    [_lock lock]; _server = srv; _sid = sid; [_lock unlock];
     if (_wantResume) {
         [self load:_currentItem at:_pos play:YES];
-    } else if (_loaded && (moved || [self engineStatus].net_lost)) {
+    } else if (_loaded && ((moved && ![[MPDownloads shared] hasTrack:[self currentTrack]]) || [self engineStatus].net_lost)) {
         MPDiag(@"connection changed: the track restarts from the point reached");
         if (_playing) [self load:_currentItem at:[self positionMs] play:YES];
         else { _pos = [self positionMs]; [self stopEngine]; _base = srv.base; }

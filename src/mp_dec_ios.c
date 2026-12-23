@@ -21,6 +21,7 @@ typedef struct {
     UInt32 qbytes, qpkts, qused;                 /* qused: already handed to the converter */
     int16_t mono[4096];
     AudioStreamPacketDescription one;
+    mp_rgscan scan;                              /* ID3 and LAME loudness tags */
 } mp3_dec;
 
 static void on_property(void *ctx, AudioFileStreamID fs, AudioFileStreamPropertyID id, UInt32 *flags)
@@ -89,6 +90,7 @@ static void feed(mp3_dec *d)
     size_t n = mp_stream_read(d->s, buf, sizeof buf);
     d->qpkts = d->qused = d->qbytes = 0;
     if (n < sizeof buf) d->eof = 1;
+    mp_rgscan_push(&d->scan, buf, n);
     if (n && AudioFileStreamParseBytes(d->fs, (UInt32)n, buf, 0)) d->failed = 1;
 }
 
@@ -105,8 +107,10 @@ static void *open_type(mp_stream *s, int *rate, AudioFileTypeID type)
     mp3_dec *d = calloc(1, sizeof *d);
     if (!d) return NULL;
     d->s = s;
+    mp_rgscan_init(&d->scan);
     if (AudioFileStreamOpen(d, on_property, on_packets, type, &d->fs)) { free(d); return NULL; }
-    while (!d->conv && !d->eof && !d->failed && s->off < 16 * 1024 * 1024) feed(d);   /* large ID3 artwork */
+    long long from = s->off;
+    while (!d->conv && !d->eof && !d->failed && s->off - from < 16 * 1024 * 1024) feed(d);   /* large ID3 artwork */
     if (!d->conv || d->failed) { mp3_close(d); return NULL; }
     *rate = (int)d->in.mSampleRate;
     return d;
@@ -137,11 +141,13 @@ static int mp3_read(void *v, int16_t *out, int frames)
     }
 }
 
+static const mp_rg *mp3_gain(void *v) { return &((mp3_dec *)v)->scan.rg; }
+
 static void *mp3_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileMP3Type); }
 static void *aac_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileAAC_ADTSType); }
 /* M4A: streamed only if the index precedes the data, otherwise opening fails and the server converts */
 static void *m4a_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileM4AType); }
 
-const mp_codec mp_codec_mp3 = { mp3_open, mp3_read, mp3_close, NULL };
-const mp_codec mp_codec_aac = { aac_open, mp3_read, mp3_close, NULL };
-const mp_codec mp_codec_m4a = { m4a_open, mp3_read, mp3_close, NULL };
+const mp_codec mp_codec_mp3 = { mp3_open, mp3_read, mp3_close, NULL, mp3_gain };
+const mp_codec mp_codec_aac = { aac_open, mp3_read, mp3_close, NULL, mp3_gain };
+const mp_codec mp_codec_m4a = { m4a_open, mp3_read, mp3_close, NULL, mp3_gain };

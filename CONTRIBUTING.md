@@ -6,7 +6,7 @@
   names or titles. Do not add personal data: `make check` looks for it.
 - Never disable TLS verification; no locks, allocations or Objective-C in the audio callback; nothing newer than iOS 6
   without a runtime check.
-- Before sending a change: `make check` and `tests/run.sh`. Say what was only compiled.
+- Before sending a change: `make check` and `tests/run.sh` (the README says how to get the libraries). Say what was only compiled.
 
 ## Strings and languages
 

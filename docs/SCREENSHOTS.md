@@ -1,6 +1,6 @@
 # Screenshots with invented content
 
-`tools/demo_server.py` is a stand-in server with a made-up library (12 artists, 30 albums, 255 tracks, 4 playlists), covers
+`tools/demo_server.py` is a stand-in server with a made-up library (12 artists, 30 albums, 255 tracks, 5 playlists, one of them smart), covers
 drawn in code and quiet synthetic FLAC audio. Use it so that no real artwork or title ends up in the pictures.
 
 ## Start
@@ -20,6 +20,9 @@ queries or headers (`--quiet` for none).
 3. First field: the computer's address. Second field: **32480** (if left empty the app uses 32400). Tap **Connect**.
 4. Settings → Audio quality: the quality **at home** must be **Original** (the default). The demo server cannot transcode:
    with an MP3 quality every track is skipped.
+5. Before downloading anything: Settings → Downloads → quality **Original**, for the same reason.
+
+Ratings set from the app are kept by the demo server until it is stopped; a few tracks start as favorites.
 
 The connection is not encrypted and the app sends your account token to whatever server you enter; this one ignores it.
 
@@ -35,6 +38,9 @@ The connection is not encrypted and the app sends your account token to whatever
 8. The queue.
 9. Search, for example "harbour" or "la".
 10. Lock screen while playing.
+11. Favorites (Home row, "See all").
+12. Downloads, after downloading an album and a playlist.
+13. Settings → Volume levelling; the sleep timer menu from Now Playing. The demo tracks carry no loudness data.
 
 ## Back to your server
 

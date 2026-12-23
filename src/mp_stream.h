@@ -10,10 +10,12 @@ typedef struct {
     const char *url, *headers;
     int *cancel;
     mp_http *h;
+    int fd;                 /* local file ("file:PATH"), -1 = network */
     long long off, length;
     int err, status, retries, resumes;
 } mp_stream;
 
+/* url "file:PATH" reads a downloaded file */
 int mp_stream_open(mp_stream *s, const mp_net_cfg *cfg, const char *url, const char *headers, int *cancel, mp_netinfo *info);
 /* fills buf as long as it can: less than n only at the end of the track or on error (s->err != 0) */
 size_t mp_stream_read(mp_stream *s, void *buf, size_t n);

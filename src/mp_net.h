@@ -37,7 +37,11 @@ mp_http *mp_http_open(const mp_net_cfg *cfg, const char *method, const char *url
 /* >0 bytes read, 0 body ended correctly, <0 -mp_err */
 long mp_http_read(mp_http *h, void *buf, size_t n);
 long long mp_http_length(const mp_http *h);      /* Content-Length, -1 if unknown */
+int mp_http_chunked(const mp_http *h);           /* 1 = the end of the body is marked */
 void mp_http_close(mp_http *h);
+/* for the diagnostics: name and version of the linked TLS library, and handshake times since the launch */
+const char *mp_net_tls_library(void);
+void mp_net_stats(char *out, size_t cap);
 /* closes the idle connections (network change) */
 void mp_net_flush(void);
 /* 1 = network error (worth retrying or reconnecting) */

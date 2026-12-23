@@ -61,6 +61,7 @@ static MPServer *MPProbe(NSDictionary *record)
     SCNetworkReachabilityFlags _flags;
     int _generation;
     BOOL _again;
+    BOOL _probedOnce;
 }
 
 + (MPConnection *)shared
@@ -132,6 +133,8 @@ static void MPReachChanged(SCNetworkReachabilityRef t, SCNetworkReachabilityFlag
     MPKeySave(@"token", [token dataUsingEncoding:NSUTF8StringEncoding]);
 }
 
+- (BOOL)searching { return _probing || !_probedOnce; }
+
 - (void)reconnect
 {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(probe) object:nil];
@@ -165,6 +168,7 @@ static void MPReachChanged(SCNetworkReachabilityRef t, SCNetworkReachabilityFlag
         NSArray *music = found ? [MPConnection musicSections:found] : nil;
         MPMain(^{
             _probing = NO;
+            _probedOnce = YES;
             if (gen != _generation) { [self probe]; return; }        // the choice changed meanwhile
             if (updated) {
                 NSMutableDictionary *m = [updated mutableCopy];

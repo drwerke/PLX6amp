@@ -1,4 +1,4 @@
-# PLX6amp 0.2.0
+# PLX6amp 0.4.0
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -11,16 +11,28 @@ Italian summary with the on-device test plan: [README.it.md](README.it.md).
 
 ## Status
 
-Developed on an iPhone 3GS with iOS 6.1.6. "Host tests" means the C code passes `make test` against a local fake server.
+**0.4.0 is a pre-release.** It was developed and tried on one device only, an iPhone 3GS with iOS 6.1.6; several features
+have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
-| | |
-|---|---|
-| Sign-in, server discovery, browsing, original FLAC, background playback | Used on the 3GS (about 3-5% CPU for FLAC decoding, 18 MB of RAM) |
-| Library-wide shuffle, automatic track change with the app in the background | Used on the 3GS |
-| Away from home | Used on the 3GS with an earlier test build |
-| MP3 conversion by the server | Used on the 3GS with an earlier build; the request was rewritten in 0.2.0 and has not been retried |
-| Songs list, artist shuffle, original MP3 / AAC, languages other than Italian | Host tests or compiled only |
-| iPad | Never tried |
+Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
+
+- About 40 minutes of FLAC listening in the first session, mostly with the screen locked: automatic track changes, no
+  interruptions, no errors, no crash.
+- RAM 15-16.5 MB (17.2 MB with equaliser and crossfade); FLAC decoding 5-9% CPU depending on the track; equaliser about
+  9% CPU.
+- One crossfade, mixed in 245 ms, without interruptions.
+- TLS: 70-98 ms for the first handshake on the local network, about 35 ms when resumed. `tools/ssltest.c` gave the same
+  results as on the computer (148 certificates, 8 TLS 1.3 connections).
+- A track listened to once counts as one play on the server.
+
+Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, use away from home.
+
+The release adds one change made after those sessions and only compiled: the message shown when play is pressed while the
+server is still being searched.
+
+**Not tried on a device yet:** offline downloads, playlist editing, the alphabet index, Genres and Decades, volume
+levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, 0.4.0 on a mobile network, iPad,
+armv7s devices.
 
 ## Features
 
@@ -34,30 +46,62 @@ Developed on an iPhone 3GS with iOS 6.1.6. "Host tests" means the C code passes 
 - Queue: play now / next / add, reorder, remove, shuffle, repeat; queue and position are restored after a restart.
 - Gapless consecutive FLAC, seeking, resume after a dropped connection; original MP3 and AAC played directly when the chosen
   quality allows it. Separate quality at home (default: original) and away (default: MP3 320).
+- Offline downloads: albums, playlists, Favorites and single songs, original or MP3 320 / 192 / 128 converted by the server
+  (default 320), one file at a time, listening first, Wi-Fi only unless allowed, with a space limit (default 1 GB). A
+  "Downloads" page works without a network; downloaded files are also used during normal listening. Plays made offline
+  are reported later, once.
+- Ten-band equaliser with presets, automatic preamp against clipping, heard at once. Crossfade between tracks (off by
+  default, 2-12 s), never between consecutive tracks of an album heard in order.
+- Volume levelling from the ReplayGain data of the files (off, per track, per album, automatic; preamp and level for
+  untagged tracks). As long as no track with data has ever been met, nothing is turned down.
+- Favorites (the server's star rating), sleep timer with a fade (15-60 minutes or end of the track), "Go to album /
+  artist"; without the server, "Go to album" opens the downloaded album.
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
 
+### Browsing and playlists (not yet tried on a device)
+
+- Alphabet index on the right of Artists, Albums and Songs sorted by title: the positions come from the server, and only
+  the page you land on is loaded.
+- Audio playlists can be created (from the queue), renamed, deleted, added to, trimmed and reordered. Smart playlists
+  stay read-only. A downloaded playlist can be updated from its menu.
+- Genres and Decades pages, each with its albums and a shuffle over their tracks.
+
 ## Build (Linux)
 
-Needed: a Theos-style cross toolchain (`linux/iphone`), the iPhoneOS 9.3 SDK and OpenSSL 1.1.1w built for armv7 and armv7s,
-all in one folder, `TC` (default `../legacygram/toolchain`, a neighbouring checkout of the Legacygram project). To prepare
-them inside this repository:
+Needed: a Theos-style cross toolchain (`linux/iphone`), the iPhoneOS 9.3 SDK and OpenSSL 3.5 LTS built for armv7 and
+armv7s. To prepare them inside this repository:
 
-    tools/setup_toolchain.sh        # downloads and verifies about 100 MB into toolchain/
+    tools/setup_toolchain.sh        # downloads about 150 MB, verifies, builds OpenSSL; into toolchain/
     make TC=toolchain ipa           # build/PLX6amp.ipa
 
-The script was copied and adapted from Legacygram; this adapted copy has not been run yet. **The Apple SDK is not included**
-in this repository, and you are responsible for your right to use it.
+`TC` is the folder that holds them (default `../legacygram/toolchain`, a neighbouring checkout of the Legacygram project);
+`SSL=` points to an OpenSSL folder (`include/`, `lib/`) somewhere else. The script was copied and adapted from Legacygram.
+**The Apple SDK is not included** in this repository, and you are responsible for your right to use it.
 
-    make check    # strings in all languages, armv7+armv7s, minos 6.0, symbols, signature, Info.plist, personal data
+    make check    # strings in all languages, armv7+armv7s, minos 6.0, symbols, signature, licence text, personal data
     make tools    # build/lginstall, the install helper
 
-Tests on the computer (need `gcc`, `python3`, `openssl`, `libFLAC.so` and OpenSSL 1.1.1w built for the computer):
+Tests on the computer (need `gcc`, `python3`, `perl`, `openssl` and `libFLAC.so`), with the same OpenSSL version built for
+the computer:
 
-    HOSSL=/path/to/openssl-1.1.1w tests/run.sh
+    tools/openssl3/build_host.sh asan    # once
+    make test                            # or HOSSL=/other/openssl/folder make test
 
 Icons and launch images: `python3 -I tools/make_assets.py` (needs Pillow).
+
+### OpenSSL
+
+The normal build links **OpenSSL 3.5.10 LTS** (supported until 2030-04-08). `tools/openssl3/build.sh` builds it and
+`tools/openssl3/check_symbols.sh` checks that it needs nothing newer than iOS 6. The default security level is 2: a server
+with an RSA or DH key shorter than 2048 bits, or a certificate signed with SHA-1, is refused; TLS 1.2 is the minimum.
+TLS 1.3 post-quantum groups are left out. clang 11 miscompiles part of it for armv7; `tools/openssl3/90-ios6.conf` turns
+off the two compiler passes involved. To check a build on a device: `make ssltest`, run it there and on the computer
+with `res/cacert.pem`, and compare the lines that start with "same".
+
+OpenSSL 1.1.1w, which is end of life, can still be used: `tools/setup_toolchain.sh --with-1.1.1`, then
+`make TC=toolchain OSSL=1.1.1 ipa` (`build/ssl111/PLX6amp.ipa`). Tests accept a 1.1.1w built for the computer as `HOSSL`.
 
 ## Install
 
@@ -66,15 +110,19 @@ Icons and launch images: `python3 -I tools/make_assets.py` (needs Pillow).
 
 ## Corresponding source
 
-The app links OpenSSL 1.1.1w statically, so the corresponding source of a binary release is this repository **plus**:
+The normal build links OpenSSL 3.5.10 statically, so the corresponding source of a binary release is this repository
+**plus**:
 
-- OpenSSL 1.1.1w, official release archive:
-  https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz
-  SHA-256 `cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8`;
-- the way the libraries are built: `tools/setup_toolchain.sh` (Configure `ios-cross no-shared no-tests no-ui-console no-dso
-  no-ssl3 no-comp`, then `libcrypto.a` and `libssl.a`).
+- OpenSSL 3.5.10, official release archive:
+  https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+  SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`;
+- the options and the patch used to build it, in `tools/openssl3/`.
 
-After linking, `tools/neutral_paths.py` overwrites the build folder paths that OpenSSL embeds, without changing lengths.
+A build with `OSSL=1.1.1` links OpenSSL 1.1.1w instead:
+https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz (SHA-256
+`cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8`), built by `tools/setup_toolchain.sh --with-1.1.1`.
+
+After linking, `tools/neutral_paths.py` overwrites any build folder path left in the binary, without changing lengths.
 Whoever distributes a binary should offer the OpenSSL archive next to it.
 
 ## Privacy
@@ -83,7 +131,26 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 
 ## Known limits
 
-- No alphabet index, offline downloads, equaliser, crossfade, lyrics or radio; playlists are read-only.
+- No lyrics or radio; smart playlists are read-only.
+- Equaliser: fixed point in the audio callback, about 9% CPU measured on the 3GS (see Diagnostics).
+- Crossfade: the end of a track is mixed in the buffer once the start of the next one has been decoded. It needs at
+  least 4 s still to play at that moment and, for very short tracks, lasts at most half of the track; otherwise the tracks
+  follow each other as usual. A change to the queue less than about half a second before a fade no longer affects it.
+  It uses up to about 4 MB more memory for a few seconds.
+- Downloads go on in the background while music plays; otherwise iOS 6 grants about 10 minutes and they then pause, also
+  after the sleep timer has stopped the music.
+- A converted download has no length and cannot resume. It is accepted only if the stream ends properly, contains whole
+  MP3 frames and is not shorter than the track by more than about 2.5 s: a smaller cut would go unnoticed.
+- M4A originals are converted. A downloaded album, playlist or Favorites list does not follow later changes on its own
+  (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
+  reach the server with the time of the report.
+- Ratings need the server: without it the change is refused, not queued. A downloaded track shows offline the rating it
+  had when downloaded.
+- "Go to artist" needs the server; "Go to album" without it only works if the whole album was downloaded.
+- Volume levelling: converted streams of FLAC files read the tags with one or two small requests for the start of the
+  original (at most 64 KiB each); at the very start of a playback the volume may move shortly after the first second.
+  Converted streams of other formats have no data unless the server sends it (downloads also read MP3 originals).
+  Loudness is never measured by the app.
 - Gapless playback is guaranteed for FLAC; MP3 encoders leave a short silence.
 - Seeking in an original MP3 or AAC goes through the server's MP3 conversion.
 - Shuffle and Songs use positions in a server list: if the library changes while playing, a few tracks may be skipped or
@@ -91,13 +158,14 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 - While shuffling a library, at most about 50 played tracks stay in the queue.
 - "Albums to rediscover" means never played or not played for 90 days, taken from a random part of the oldest third.
 - Sorting songs by artist relies on a server sort that has not been checked against a real server.
-- Playback is reported with the timeline every 10 s plus an explicit "played" call: whether the server counts a track
-  twice has not been verified for music.
+- Playback is reported with the timeline every 10 s plus an explicit "played" call; a track listened to once
+  counts as one play.
 - While waiting for the network with the screen locked iOS grants about 10 minutes at most.
 - FLAC with more than 2 channels: only the first two. Output at 44.1 kHz, 16 bit, no dither.
-- OpenSSL 1.1.1 is end of life, and so is iOS 6.
+- iOS 6 is end of life. So is OpenSSL 1.1.1, used only when asked for.
 
 ## Licence
 
-GPL-3.0-or-later with an OpenSSL linking exception: see [LICENSE](LICENSE), [LICENSE-EXCEPTION](LICENSE-EXCEPTION) and
+GPL-3.0-or-later. OpenSSL 3.5 is Apache-2.0, compatible with it; an additional linking exception covers only builds
+with OpenSSL 1.1.1. See [LICENSE](LICENSE), [LICENSE-EXCEPTION](LICENSE-EXCEPTION) and
 [THIRD_PARTY.md](THIRD_PARTY.md). The same texts can be read in the app (Settings → Licences).

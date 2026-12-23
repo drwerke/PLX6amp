@@ -4,6 +4,8 @@
 #ifndef MP_PLAYER_H
 #define MP_PLAYER_H
 #include <stdint.h>
+#include "mp_eq.h"
+#include "mp_gain.h"
 #include "mp_net.h"
 #include "mp_stream.h"
 
@@ -17,6 +19,8 @@ typedef struct {
     void (*close)(void *d);
     /* seeks to `ms` from the start; NULL if not possible. 0 = failed */
     int (*seek)(void *d, long long ms);
+    /* loudness tags found in the stream, after open; NULL if the codec reads none */
+    const mp_rg *(*gain)(void *d);
 } mp_codec;
 
 typedef struct {
@@ -26,6 +30,11 @@ typedef struct {
     long long duration_ms;     /* 0 = unknown */
     int at_offset;             /* the address already starts at the requested second (transcoding): resume by requesting it again */
     int fallback;              /* if it does not open, ask again with attempt + 1 */
+    /* local files: the resolver placed the start itself. Read from byte file_off and drop skip_ms of audio */
+    int positioned;
+    long long file_off, skip_ms;
+    mp_rg rg;                  /* loudness known to the server: used for what the file does not say */
+    char tags_url[1024];       /* converted stream: original FLAC whose header may be read for its tags ("" = none) */
 } mp_track;
 
 /* Both are called on the decoding thread (next also from the interface, in mp_player_reschedule).
@@ -33,6 +42,11 @@ typedef struct {
  * start_ms rounded down to the second (the engine discards the rest). */
 typedef int (*mp_resolve_fn)(void *ctx, int item, long long start_ms, int attempt, mp_track *out, int *cancel);
 typedef int (*mp_next_fn)(void *ctx, int item);        /* next item, -1 = end of the queue */
+/* automatic levelling: 1 = the item is heard as part of its album. Decoding thread and mp_player_set_gain. */
+typedef int (*mp_album_fn)(void *ctx, int item);
+/* crossfade: 1 = `to`, following `from`, may be faded into it (0 = they join as they are). Decoding thread and the
+ * interface calls that reschedule. */
+typedef int (*mp_xfade_fn)(void *ctx, int from, int to);
 
 typedef struct {
     int item;                  /* item being heard, -1 = none yet */
@@ -46,6 +60,10 @@ typedef struct {
     uint32_t resumes;
     int net_lost;              /* 1 = decoding stopped because of the network: the queue does not advance */
     long long cpu_us, audio_us;/* CPU of the decoding thread and audio produced */
+    int opening;               /* a track is being asked to the server: nothing else should use the network */
+    long long eq_us, eq_audio_us;   /* time spent equalising in the callback, and audio equalised */
+    long long mix_us;          /* time spent mixing crossfades (decoding thread, part of neither of the above) */
+    uint32_t fades;
 } mp_status;
 
 typedef struct mp_player mp_player;
@@ -62,4 +80,17 @@ void mp_player_stop(mp_player *p);      /* audio must be stopped */
 void mp_player_free(mp_player *p);
 void mp_player_render(mp_player *p, int16_t *out, int frames);   /* no locks, allocations or Objective-C */
 void mp_player_status(mp_player *p, mp_status *st);
+/* volume levelling: takes effect at once, with a short ramp. Also to be called when the queue order changes. */
+void mp_player_set_gain(mp_player *p, const mp_gain_cfg *cfg, mp_album_fn album);
+/* 1 = a track with loudness data has been decoded (or cfg->neutral was 0): from the next track on, those without
+ * data get the chosen level. A track keeps the decision it started with, also across seeks. */
+int mp_player_seen_gain(mp_player *p);
+/* sleep timer: fade to silence in ms (0 = back to full volume); stop before the next track starts */
+void mp_player_fade(mp_player *p, int ms);
+void mp_player_stop_after_track(mp_player *p, int on);
+int mp_player_slept(const mp_player *p);      /* 1 = stopped at the end of the track */
+/* crossfade of ms (0 = off, else 2000..12000) between tracks `allow` accepts. Never for a track followed by itself. */
+void mp_player_set_crossfade(mp_player *p, int ms, mp_xfade_fn allow);
+/* equaliser: heard at once, without clicks. Gains in thousandths of dB. One thread. */
+void mp_player_set_eq(mp_player *p, int on, const int gain_mdb[MP_EQ_BANDS]);
 #endif

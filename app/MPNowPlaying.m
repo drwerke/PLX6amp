@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPNowPlaying.h"
+#import "MPGoTo.h"
 #import "MPImages.h"
 #import "MPPlayback.h"
+#import "MPPlaylists.h"
+#import "MPRating.h"
 #import "MPRow.h"
+#import "MPSleep.h"
 #import "MPTheme.h"
 
 #pragma mark - queue
@@ -92,6 +96,9 @@
 
 #pragma mark - now playing
 
+@interface MPNowPlayingController () <UIActionSheetDelegate>
+@end
+
 @implementation MPNowPlayingController {
     UIImageView *_cover;
     UILabel *_title, *_artist, *_elapsed, *_total, *_info;
@@ -100,6 +107,9 @@
     NSTimer *_timer;
     NSString *_thumb;
     BOOL _dragging;
+    UIButton *_heart, *_more;
+    NSString *_ratedKey;            // track whose rating was asked to the server
+    NSDictionary *_sheetTrack;
 }
 
 - (id)init
@@ -176,6 +186,9 @@
     UIImage *disc = UIGraphicsGetImageFromCurrentImageContext();
     UIGraphicsEndImageContext();
     [_play setBackgroundImage:disc forState:UIControlStateNormal];
+    _heart = [self control:@"ax.favorite" action:@selector(heart)];
+    _more = [self control:@"ax.more" action:@selector(more)];
+    [_more setImage:MPIcon(@"more", 22, MPSubColor()) forState:UIControlStateNormal];
 }
 
 - (void)viewWillLayoutSubviews
@@ -188,8 +201,10 @@
     CGFloat spare = MAX(0, h - 168 - side);
     _cover.frame = CGRectMake(floor((w - side) / 2), floor(8 + spare / 4), side, side);
     CGFloat y = CGRectGetMaxY(_cover.frame) + floor(spare / 4) + 6;
-    _title.frame = CGRectMake(12, y, w - 24, 22);
-    _artist.frame = CGRectMake(12, y + 22, w - 24, 17);
+    _title.frame = CGRectMake(50, y, w - 100, 22);
+    _artist.frame = CGRectMake(50, y + 22, w - 100, 17);
+    _heart.frame = CGRectMake(floor((w - MIN(w, 480)) / 2) + 4, y - 2, 44, 44);
+    _more.frame = CGRectMake(floor((w + MIN(w, 480)) / 2) - 48, y - 2, 44, 44);
     CGFloat mw = MIN(w, 480), mx = floor((w - mw) / 2);
     _elapsed.frame = CGRectMake(mx + 6, y + 44, 40, 22);
     _total.frame = CGRectMake(mx + mw - 46, y + 44, 40, 22);
@@ -209,6 +224,8 @@
     [super viewWillAppear:animated];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPPlaybackChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPQueueChanged object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPRatingChanged object:nil];
+    _ratedKey = nil;
     _timer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
     [self refresh];
@@ -237,6 +254,19 @@
     _slider.enabled = t != nil;
     _info.text = !t ? @"" : p.lastError ?: [p buffering] ? L(@"now.buffering") : [p formatText];
     _info.textColor = p.lastError ? MPAccentColor() : MPSubColor();
+    NSString *sleep = [[MPSleep shared] status];
+    if (sleep && !p.lastError) {
+        _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", sleep, _info.text] : sleep;
+        _info.textColor = MPAccentColor();
+    }
+    _heart.hidden = _more.hidden = !t;
+    if (t && ![[t objectForKey:@"k"] isEqualToString:_ratedKey]) {
+        _ratedKey = [[t objectForKey:@"k"] copy];
+        [MPRating refresh:t];
+    }
+    float rating = [MPRating ratingFor:t];
+    [_heart setImage:[MPRating heartImage:rating] forState:UIControlStateNormal];
+    _heart.accessibilityValue = rating > 0 ? [NSString stringWithFormat:@"%g/5", rating / 2] : nil;
     [_play setImage:MPIcon(p.playing ? @"pause" : @"play", 26, [UIColor blackColor]) forState:UIControlStateNormal];
     [_shuffle setImage:MPIcon(@"shuffle", 24, p.shuffle ? MPAccentColor() : MPSubColor()) forState:UIControlStateNormal];
     int r = p.repeatMode;
@@ -263,6 +293,50 @@
     _dragging = NO;
     [self refresh];
 }
+- (void)heart
+{
+    [MPRating heart:[[MPPlayback shared] currentTrack] from:self.navigationController.view];
+    [self refresh];
+}
+
+// the menu keeps the track it was opened for, even if the next one starts meanwhile
+- (void)more
+{
+    _sheetTrack = [[MPPlayback shared] currentTrack];
+    if (!_sheetTrack) return;
+    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[_sheetTrack objectForKey:@"t"] delegate:self
+        cancelButtonTitle:nil destructiveButtonTitle:nil
+        otherButtonTitles:L(@"goto.album"), L(@"goto.artist"), L(@"rating.rate"), L(@"sleep.menu"),
+                          L(@"playlist.add"), L(@"playlist.addQueue"), nil];
+    s.cancelButtonIndex = [s addButtonWithTitle:L(@"cancel")];
+    s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
+    [s showInView:self.navigationController.view];
+}
+
+- (void)actionSheet:(UIActionSheet *)s clickedButtonAtIndex:(NSInteger)i
+{
+    NSDictionary *t = _sheetTrack;
+    _sheetTrack = nil;
+    if (i < 0 || i == s.cancelButtonIndex || !t) return;
+    if (i < 2) { MPGoTo(t, i == 1); return; }
+    if (i == 4) { [MPPlaylists addItem:t]; return; }
+    if (i == 5) {
+        MPPlayback *p = [MPPlayback shared];
+        NSMutableArray *queue = [NSMutableArray array];
+        for (NSNumber *item in [p queueItems]) {
+            NSDictionary *one = [p trackForItem:[item intValue]];
+            if (one) [queue addObject:one];
+        }
+        [MPPlaylists addTracks:queue];
+        return;
+    }
+    UIView *v = self.navigationController.view;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 2 / 5), dispatch_get_main_queue(), ^{
+        if (i == 2) [MPRating choose:t from:v];
+        else [[MPSleep shared] chooseFrom:v];
+    });
+}
+
 - (void)close { [self.navigationController dismissViewControllerAnimated:YES completion:nil]; }
 - (void)queue { [self.navigationController pushViewController:[MPQueueController new] animated:YES]; }
 - (void)toggle { [[MPPlayback shared] toggle]; [self refresh]; }

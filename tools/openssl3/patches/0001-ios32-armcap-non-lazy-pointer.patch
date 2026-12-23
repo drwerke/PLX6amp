@@ -1,0 +1,21 @@
+32-bit iOS assembly: reach OPENSSL_armcap_P through a non-lazy pointer.
+Without it armv4-mont.S and the other ARMv4 files do not assemble as Mach-O PIC.
+
+--- a/crypto/perlasm/arm-xlate.pl
++++ b/crypto/perlasm/arm-xlate.pl
+@@ -85,6 +85,15 @@
+ };
+ my $global = $globl;
+ my $extern = sub {
++    # 32-bit iOS (Mach-O): PIC assembly cannot subtract a label from a symbol of another
++    # object ("can not be undefined in a subtraction expression"). Go through a local
++    # non-lazy pointer, as 1.1.1 did with .comm; the __APPLE__ code already dereferences it.
++    # (modified for iOS 6, 2026-12-23)
++    if ($flavour =~ /ios32/ && $_[0] eq "OPENSSL_armcap_P") {
++        my $name = $_[0];
++        $GLOBALS{$name} = "_$name";
++        return ".non_lazy_symbol_pointer\n$name:\n.indirect_symbol\t_$name\n.long\t0";
++    }
+     &$globl(@_);
+     return;	# return nothing
+ };

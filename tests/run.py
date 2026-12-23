@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PLX6amp contributors
 """Host tests: fake server (HTTP and HTTPS) checking the C program.  Usage: run.py PROGRAM TEMP_DIR"""
-import os, socketserver, ssl, subprocess, sys, threading, time, warnings
+import array, os, socketserver, ssl, subprocess, sys, threading, time, warnings
 warnings.simplefilter("ignore", DeprecationWarning)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,7 +13,7 @@ os.makedirs(TMP, exist_ok=True)
 BODY = bytes((i * 7 + i // 251) & 255 for i in range(200000))
 FILES, PCM = {}, {}
 dropped = set()
-CONNS, PATHS = [0], []
+CONNS, PATHS, HEADS = [0], [], []
 
 
 def sh(*a):
@@ -50,18 +50,20 @@ class H(socketserver.BaseRequestHandler):
                 lines = one.decode().split("\r\n")
                 path = lines[0].split()[1]
                 PATHS.append(path)
-                rng = 0
+                rng, span = 0, None
                 for l in lines:
                     if l.lower().startswith("range: bytes="):
-                        rng = int(l.split("=")[1].rstrip("-"))
-                if not self.reply(s, path, rng):
+                        a, _, b = l.split("=")[1].partition("-")
+                        rng = int(a)
+                        span = (rng, int(b)) if b else None
+                if not self.reply(s, path, rng, span):
                     break
             if isinstance(s, ssl.SSLSocket):
                 s.unwrap()
         except (OSError, ssl.SSLError, ValueError):
             pass
 
-    def reply(self, s, path, rng):
+    def reply(self, s, path, rng, span):
         def head(extra, status="200 OK"):
             s.sendall(("HTTP/1.1 %s\r\n%sConnection: close\r\n\r\n" % (status, extra)).encode())
 
@@ -135,6 +137,12 @@ class H(socketserver.BaseRequestHandler):
             d = FILES[name]
             head("Content-Length: %d\r\n" % (len(d) - rng), "206 Partial Content" if rng else "200 OK")
             s.sendall(d[rng:])
+        elif kind == "head":            # header requests: the Range with an end is honoured
+            d = FILES[name]
+            HEADS.append((name, span))
+            part = d[span[0]:span[1] + 1]
+            head("Content-Length: %d\r\n" % len(part), "206 Partial Content")
+            s.sendall(part)
         elif kind == "flacchunk":
             head("Transfer-Encoding: chunked\r\n")
             chunks(FILES[name])
@@ -146,11 +154,11 @@ class H(socketserver.BaseRequestHandler):
                 s.sendall(d[:len(d) // 2])
             else:
                 s.sendall(d[rng:])
-        elif kind == "slow":            # 2 s pause halfway
+        elif kind == "slow":            # pause after a third: longer than that third lasts, also on a slow (TSan) build
             d = FILES[name]
             head("Content-Length: %d\r\n" % len(d))
             s.sendall(d[:len(d) // 3])
-            time.sleep(2)
+            time.sleep(3.5)
             s.sendall(d[len(d) // 3:])
 
 
@@ -357,6 +365,105 @@ check("track added after decoding ended: plays next", nozero(open(out, "rb").rea
 
 res = run("play", "cancel", cafile, out, "http://127.0.0.1:%d/stall" % plain)
 check("quick cancel during a stall", int(kv(res)["stop_ms"]) < 500, res)
+
+# ---- volume levelling and sleep timer
+def tagged(data, comments, padding=0):
+    """The FLAC with its comment block replaced, and optionally a large picture-sized block before it."""
+    at, blocks = 4, []
+    while True:
+        last, kind, n = data[at] >> 7, data[at] & 127, int.from_bytes(data[at + 1:at + 4], "big")
+        blocks.append((kind, data[at + 4:at + 4 + n]))
+        at += 4 + n
+        if last:
+            break
+    vc = (1).to_bytes(4, "little") + b"t" + len(comments).to_bytes(4, "little")
+    for c in comments:
+        vc += len(c).to_bytes(4, "little") + c.encode()
+    blocks = [b for b in blocks if b[0] not in (1, 4)]
+    if padding:
+        blocks.append((1, bytes(padding)))
+    blocks.append((4, vc))
+    out = b"fLaC"
+    for i, (kind, body) in enumerate(blocks):
+        out += bytes([kind | (0x80 if i == len(blocks) - 1 else 0)]) + len(body).to_bytes(3, "big") + body
+    return out + data[at:]
+
+
+def scale(pcm, q):
+    a = array.array("h", pcm)
+    return array.array("h", [max(-32768, min(32767, (x * q + 2048) >> 12)) for x in a]).tobytes()
+
+
+def q12(db):
+    return round(4096 * 10 ** (db / 20))
+
+
+OFF, TRACK, ALBUM, AUTO = 0, 1, 2, 3
+FILES["ta"] = tagged(FILES["a16"], ["REPLAYGAIN_TRACK_GAIN=-6.00 dB", "REPLAYGAIN_ALBUM_GAIN=-3.00 dB",
+                                    "REPLAYGAIN_TRACK_PEAK=0.51", "REPLAYGAIN_ALBUM_PEAK=0.51"])
+FILES["tb"] = tagged(FILES["b16"], ["replaygain_track_gain=-9 dB", "replaygain_album_gain=-3 dB"])
+FILES["loud"] = tagged(FILES["a16"], ["REPLAYGAIN_TRACK_GAIN=+12 dB", "REPLAYGAIN_TRACK_PEAK=0.51"])
+FILES["broken"] = tagged(FILES["a16"], ["REPLAYGAIN_TRACK_GAIN=loud", "REPLAYGAIN_TRACK_PEAK="])
+FILES["art"] = tagged(FILES["b16"], ["REPLAYGAIN_TRACK_GAIN=-9 dB"], padding=150000)
+PCM["long2"] = PCM["long"]
+
+
+def gplay(mode, urls, preamp=0, untagged=0, albums="0000", action="none"):
+    o = run("gain", "play", cafile, out, str(mode), str(preamp), str(untagged), albums, action, *urls)
+    return open(out, "rb").read(), o
+
+
+check("levelling: tags, choice, exact gain, ramps, limiter, fade", "gain ok" in run("gain", "unit"))
+f = base + "flac/"
+got, o = gplay(OFF, [f + "ta", f + "tb"], preamp=6000, untagged=-6000)
+check("levelling off: PCM identical", nozero(got) == PCM["a16"] + PCM["b16"] and "errors=0" in o, o)
+got, o = gplay(TRACK, [f + "a16", f + "broken", f + "b16"])
+check("untagged and malformed tags with neutral gain 0 dB: PCM identical",
+      nozero(got) == PCM["a16"] * 2 + PCM["b16"] and "errors=0" in o, o)
+got, o = gplay(TRACK, [f + "ta", f + "tb", f + "a16"], untagged=-6000)
+check("per track: exact gain, changing at the exact sample between gapless FLACs",
+      nozero(got) == scale(PCM["a16"], q12(-6)) + scale(PCM["b16"], q12(-9)) + scale(PCM["a16"], q12(-6))
+      and "errors=0" in o, o)
+got, o = gplay(ALBUM, [f + "ta", f + "tb"])
+check("per album: one gain for both", nozero(got) == scale(PCM["a16"] + PCM["b16"], q12(-3)), o)
+got, o = gplay(AUTO, [f + "ta", f + "tb", f + "ta"], albums="110")
+check("automatic: album gain inside an album, track gain otherwise",
+      nozero(got) == scale(PCM["a16"] + PCM["b16"], q12(-3)) + scale(PCM["a16"], q12(-6)), o)
+got, o = gplay(TRACK, [f + "loud"])
+peak = max(abs(x) for x in array.array("h", got))
+check("boost capped by the peak: no clipping", nozero(got) == scale(PCM["a16"], int(4096 / 0.51)) and peak < 32767, peak)
+got, o = gplay(TRACK, [f + "a16"], preamp=12000)
+peak = max(abs(x) for x in array.array("h", got))
+check("boost without a peak: soft limiter, full scale never reached", 29000 < peak < 32767 and "errors=0" in o, peak)
+got, o = gplay(TRACK, ["rg=-6|" + f + "a16", "rg=-12|" + f + "tb"])
+check("server value used only when the file has none",
+      nozero(got) == scale(PCM["a16"], q12(-6)) + scale(PCM["b16"], q12(-9)), o)
+del HEADS[:]
+got, o = gplay(TRACK, ["orig=" + base + "head/ta|" + f + "a16", "orig=" + base + "head/art|" + f + "b16"])
+n = len(PCM["a16"])
+body = nozero(got)
+check("converted stream: tags from the start of the original, with Range",
+      body[n:] == scale(PCM["b16"], q12(-9)) and body[n - 40000:n] == scale(PCM["a16"][-40000:], q12(-6))
+      and HEADS[0] == ("ta", (0, 65535)) and [h[0] for h in HEADS] == ["ta", "art", "art"]
+      and all(b - a == 65535 for _, (a, b) in HEADS), (len(body), n, HEADS, o))
+got, o = gplay(TRACK, ["orig=" + base + "404|" + f + "a16"])
+check("original not readable: neutral gain, no track error", nozero(got) == PCM["a16"] and "errors=0" in o, o)
+got, o = gplay(TRACK, [f + "ta"], action="change")
+cut = 20 * 1024 * 4
+check("setting changed while playing: ramp, then the original samples",
+      got[:cut] == scale(PCM["a16"], q12(-6))[:cut] and got[cut + 30000 * 4:len(PCM["a16"])] ==
+      PCM["a16"][cut + 30000 * 4:] and got[cut:cut + 4000] != PCM["a16"][cut:cut + 4000], o)
+got, o = gplay(OFF, [f + "long"], action="fade")
+a = array.array("h", got)
+check("sleep fade: silence after the asked time", got[:cut] == PCM["long"][:cut]
+      and not any(a[2 * (20 * 1024 + 22100):]) and any(a[2 * 30000:2 * 31000]), o)
+got, o = gplay(TRACK, [f + "ta", f + "tb"], action="sleep")
+check("stop at the end of the track: nothing of the next one before the pause",
+      "slept item=1 pos=0" in o and nozero(got) == scale(PCM["a16"], q12(-6)) + scale(PCM["b16"], q12(-9)), o)
+
+# ---- equaliser and crossfade (t_fx.c)
+o = run("fx")
+check("equaliser and crossfade: response, identity, saturation, changes, fades sample by sample", "fx ok" in o, o[-2000:])
 
 print("FAILED: %d" % fails)
 sys.exit(1 if fails else 0)

@@ -17,6 +17,10 @@
 #include <sys/time.h>
 #include <unistd.h>
 
+int gain_main(int argc, char **argv);    /* t_gain.c */
+int fx_main(void);                       /* t_fx.c */
+int fx_bench(void);
+
 static double now(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1e6; }
 
 /* items 0..n-1; "off:URL" = fake transcoding (the address gets ?offset=seconds), "fb:URL" = with fallback */
@@ -46,7 +50,7 @@ static int next_item(void *ctx, int i)
     queue *q = ctx;
     int n = i + 1;
     if (n == __atomic_load_n(&q->skip, __ATOMIC_ACQUIRE)) n++;
-    return n < q->n ? n : -1;
+    return n < __atomic_load_n(&q->n, __ATOMIC_ACQUIRE) ? n : -1;
 }
 
 static void dump(mp_queue *q)
@@ -235,6 +239,8 @@ int main(int argc, char **argv)
     mp_netinfo info;
     int cancel = 0;
 
+    if (argc >= 3 && !strcmp(argv[1], "gain")) return gain_main(argc, argv);
+    if (argc >= 2 && !strcmp(argv[1], "fx")) return argc > 2 ? fx_bench() : fx_main();
     if (argc >= 2 && !strcmp(argv[1], "unit")) {
         tgl_ring r;
         pthread_t t;
@@ -363,7 +369,7 @@ int main(int argc, char **argv)
             if (st.item != last) { printf("track=%d pos=%lld\n", st.item, st.position_ms); last = st.item; }
             if (resched && !did) {
                 usleep(1500000);                             /* everything decoded, nothing consumed yet */
-                if (append) q.n++;                   /* the decoding thread has already exited */
+                if (append) __atomic_add_fetch(&q.n, 1, __ATOMIC_RELEASE);  /* the decoding thread has already exited */
                 else __atomic_store_n(&q.skip, 1, __ATOMIC_RELEASE);
                 mp_player_render(p, pcm, 1024);
                 fwrite(pcm, 4, 1024, f);

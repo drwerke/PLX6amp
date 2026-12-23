@@ -4,11 +4,17 @@
 #import "MPApp.h"
 #import "MPBrowse.h"
 #import "MPConnection.h"
+#import "MPGenres.h"
+#import "MPDownloads.h"
+#import "MPDownloadsUI.h"
+#import "MPGoTo.h"
 #import "MPImages.h"
 #import "MPNowPlaying.h"
 #import "MPPlayback.h"
+#import "MPPlaylists.h"
 #import "MPSettings.h"
 #import "MPTheme.h"
+#include "mp_net.h"
 
 #define MENU_W 260
 #define MINI_H 54
@@ -101,10 +107,14 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 
 @implementation MPMenuController
 
+// the number of the page shown by each row; genres (9) and decades (10) sit after the albums
+static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9, 10, 5, 6, 7, 8 }; return e[row]; }
+
 - (NSArray *)entries
 {
     return [NSArray arrayWithObjects:@"home", @"menu.home", @"search", @"menu.search", @"songs", @"menu.songs", @"artist", @"menu.artists",
-            @"album", @"menu.albums", @"playlist", @"menu.playlists", @"play", @"menu.now", @"gear", @"menu.settings", nil];
+            @"album", @"menu.albums", @"tag", @"menu.genres", @"calendar", @"menu.decades", @"playlist", @"menu.playlists", @"play", @"menu.now",
+            @"download", @"menu.downloads", @"gear", @"menu.settings", nil];
 }
 
 - (void)viewDidLoad
@@ -132,7 +142,7 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
         c.textLabel.font = [UIFont boldSystemFontOfSize:15];
         c.textLabel.backgroundColor = [UIColor clearColor];
     }
-    BOOL on = ip.row == _current;
+    BOOL on = MPEntryAt(ip.row) == _current;
     c.textLabel.text = L([[self entries] objectAtIndex:ip.row * 2 + 1]);
     c.textLabel.textColor = on ? MPAccentColor() : [UIColor colorWithWhite:0.82 alpha:1];
     c.imageView.image = MPIcon([[self entries] objectAtIndex:ip.row * 2], 22, on ? MPAccentColor() : [UIColor colorWithWhite:0.75 alpha:1]);
@@ -147,7 +157,7 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip
 {
     [tv deselectRowAtIndexPath:ip animated:NO];
-    _pick((int)ip.row);
+    _pick(MPEntryAt(ip.row));
 }
 @end
 
@@ -163,7 +173,7 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     UIControl *_shield;
     MPMiniPlayer *_mini;
     NSTimer *_timer;
-    BOOL _open, _asked;
+    BOOL _open, _asked, _chose;
 }
 
 - (void)viewDidLoad
@@ -173,7 +183,12 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     CGRect b = self.view.bounds;
     __weak MPRootController *weak = self;
     _menu = [MPMenuController new];
-    _menu.pick = ^(int i) { [weak selectEntry:i]; };
+    _menu.pick = ^(int i) {
+        MPRootController *me = weak;
+        if (!me) return;
+        me->_chose = YES;
+        [me selectEntry:i];
+    };
     [self addChildViewController:_menu];
     _menu.view.frame = CGRectMake(0, 0, MENU_W, b.size.height);
     _menu.view.autoresizingMask = UIViewAutoresizingFlexibleHeight;
@@ -203,9 +218,14 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     [nc addObserver:self selector:@selector(playbackChanged) name:MPPlaybackChanged object:nil];
     [nc addObserver:self selector:@selector(playbackChanged) name:MPQueueChanged object:nil];
     [nc addObserver:self selector:@selector(nowPlaying) name:MPShowNowPlayingNotification object:nil];
+    [nc addObserver:self selector:@selector(goTo:) name:MPGoToNotification object:nil];
     [nc addObserver:_mini selector:@selector(retryCover) name:MPConnectionChanged object:nil];
     _timer = [NSTimer scheduledTimerWithTimeInterval:1 target:self selector:@selector(tick) userInfo:nil repeats:YES];
-    [self selectEntry:0];
+    // without a network there is nothing to wait for: offer what is on the device
+    BOOL offline = ![[MPDownloads shared] networkReachable] && [[MPDownloads shared] hasDownloads];
+    [self selectEntry:offline ? 7 : 0];
+    _chose = offline;
+    [nc addObserver:self selector:@selector(offerDownloads) name:MPConnectionChanged object:nil];
     [self playbackChanged];
 }
 
@@ -263,10 +283,12 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     if (i == 1) v = [MPSearchController new];
     else if (i == 2) v = [MPSongsController new];
     else if (i == 3 || i == 4)
-        v = [[MPListController alloc] initWithPath:[NSString stringWithFormat:@"/library/sections/{s}/all?type=%d&sort=titleSort",
+        v = [[MPIndexedController alloc] initWithPath:[NSString stringWithFormat:@"/library/sections/{s}/all?type=%d&sort=titleSort",
                                                     i == 3 ? 8 : 9] title:L(i == 3 ? @"menu.artists" : @"menu.albums")];
-    else if (i == 5) v = [[MPListController alloc] initWithPath:@"/playlists?playlistType=audio" title:L(@"menu.playlists")];
-    else if (i == 7) v = [MPSettingsController new];
+    else if (i == 5) v = [MPPlaylistsController new];
+    else if (i == 7) v = [MPDownloadsController new];
+    else if (i == 8) v = [MPSettingsController new];
+    else if (i == 9 || i == 10) v = [[MPTagsController alloc] initWithField:i == 9 ? @"genre" : @"decade"];
     else v = [MPHomeController new];
     _menu.current = i;
     [_menu.tableView reloadData];
@@ -281,6 +303,23 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[MPNowPlayingController new]];
     nav.modalPresentationStyle = UIModalPresentationFormSheet;
     [self presentViewController:nav animated:YES completion:nil];
+}
+
+// the first search for the server failed: once, and only if the user has not gone elsewhere
+- (void)offerDownloads
+{
+    MPConnection *c = [MPConnection shared];
+    if (_chose || c.probing || !c.record) return;
+    _chose = YES;
+    if (!c.server && [[MPDownloads shared] hasDownloads] && _content.viewControllers.count == 1) [self selectEntry:7];
+}
+
+// an album or artist page asked from a track: pushed on the current page, so that "back" returns there
+- (void)goTo:(NSNotification *)n
+{
+    [self closeMenu];
+    [_content pushViewController:MPControllerFor(n.object) animated:!self.presentedViewController];
+    if (self.presentedViewController) [self dismissViewControllerAnimated:YES completion:nil];
 }
 
 - (void)playbackChanged { [self layoutColumns]; [_mini refresh]; }
@@ -308,12 +347,13 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)o
 {
     NSString *v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-    MPDiag(@"launch %@, RAM %.1f MB", v, MPResidentMB());
+    MPDiag(@"launch %@, RAM %.1f MB, %s", v, MPResidentMB(), mp_net_tls_library());
     [[NSUserDefaults standardUserDefaults] registerDefaults:[NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithInt:0], @"qualityHome", [NSNumber numberWithInt:320], @"qualityAway", nil]];
     app.statusBarStyle = UIStatusBarStyleBlackOpaque;
     MPThemeApply();
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
+    [MPDownloads shared];                                  // reads the downloads: playback may need them
     [MPPlayback shared];                                   // restores the queue, paused
     self.window.rootViewController = [MPRootController new];
     [self.window makeKeyAndVisible];
@@ -342,7 +382,12 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
     [[MPImages shared] purgeMemory];
     MPDiag(@"memory warning, RAM %.1f MB", MPResidentMB());
 }
-- (void)applicationDidEnterBackground:(UIApplication *)app { [[MPPlayback shared] saveState]; MPDiag(@"entered background"); }
+- (void)applicationDidEnterBackground:(UIApplication *)app
+{
+    [[MPPlayback shared] saveState];
+    MPDiag(@"entered background, %@", [[MPPlayback shared] statsText]);
+    [[MPImages shared] purgeMemory];
+}
 - (void)applicationWillEnterForeground:(UIApplication *)app
 {
     MPDiag(@"back to foreground, %@", [[MPPlayback shared] statsText]);

@@ -3,11 +3,20 @@
 # Copyright (C) 2026 Legacygram contributors
 # Copyright (C) 2026 PLX6amp contributors
 # Modified on 2026-12-23 for PLX6amp: paths adapted to this repository (copied from Legacygram's ios/tools/setup_toolchain.sh).
-# Prepares toolchain/ (Linux x86_64): Theos toolchain, iPhoneOS 9.3 SDK, OpenSSL 1.1.1w for armv7 and armv7s.
-# Then build with: make TC=toolchain
-# Needs no root. Downloads about 100 MB; the hashes are those of the files used for the first successful build.
-# The Apple SDK is not part of this repository: check that you are allowed to use it.
+# Modified on 2026-12-24 for PLX6amp: OpenSSL 3.5 LTS by default, 1.1.1w only on request.
+# Prepares toolchain/ (Linux x86_64): Theos toolchain, iPhoneOS 9.3 SDK and OpenSSL 3.5 LTS for armv7 and armv7s
+# (toolchain/openssl3, built by tools/openssl3/build.sh).
+#   tools/setup_toolchain.sh                then   make TC=toolchain ipa
+#   tools/setup_toolchain.sh --with-1.1.1   also builds 1.1.1w (end of life) in toolchain/openssl, for make OSSL=1.1.1
+# Needs no root. Downloads about 150 MB (about 10 more with --with-1.1.1); the hashes are those of the files used for the
+# first successful build. The Apple SDK is not part of this repository: check that you are allowed to use it.
 set -euo pipefail
+OLD=0
+case "${1:-}" in
+  "") ;;
+  --with-1.1.1) OLD=1 ;;
+  *) echo "usage: $0 [--with-1.1.1]" >&2; exit 2 ;;
+esac
 ROOT="$(cd "$(dirname "$0")/.." && pwd)/toolchain"
 mkdir -p "$ROOT/dl"; cd "$ROOT"
 get() { # url file sha256
@@ -18,8 +27,6 @@ get https://github.com/L1ghtmann/llvm-project/releases/download/test-210562a/iOS
     a72a7a577e2fbe2838b6b5e9c72034fa7d114af96f0e1d4b016f18730ce4056e
 get https://github.com/theos/sdks/releases/download/master-146e41f/iPhoneOS9.3.sdk.tar.xz sdk93.tar.xz \
     39df195271aadab894e740ae957005b9af8090593399dffc9aa6204008de3cc1
-get https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz openssl-1.1.1w.tar.gz \
-    cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8
 [ -d linux ] || tar xJf dl/iOSToolchain-x86_64.tar.xz
 [ -d iPhoneOS9.3.sdk ] || tar xJf dl/sdk93.tar.xz
 # The package mentions liblaunch.dylib but does not ship its .tbd: ld64 would stop.
@@ -29,6 +36,18 @@ C=iPhoneOS9.3.sdk/usr/lib/system/libsystem_c.tbd
 for f in _memchr _memcmp _memcpy _memmove _memset _strchr _strcmp _strncmp; do
   grep -qE "[ ,]$f[ ,]" "$C" || sed -i "0,/symbols: *\[ /s//&$f, /" "$C"
 done
+# OpenSSL 3.5 LTS
+if [ ! -f openssl3/lib/libssl.a ]; then
+  get https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz openssl-3.5.10.tar.gz \
+      809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" TARBALL="$ROOT/dl/openssl-3.5.10.tar.gz" "$ROOT/../tools/openssl3/build.sh" plx
+  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" "$ROOT/../tools/openssl3/check_symbols.sh" plx
+  rm -rf openssl3; cp -r ossl3-build/out/plx openssl3
+fi
+# OpenSSL 1.1.1w, only on request
+if [ "$OLD" = 1 ]; then
+get https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz openssl-1.1.1w.tar.gz \
+    cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8
 mkdir -p cross/SDKs openssl/lib; ln -sfn "$ROOT/iPhoneOS9.3.sdk" cross/SDKs/iPhoneOS9.3.sdk
 B="$ROOT/linux/iphone/bin"; export CROSS_TOP="$ROOT/cross" CROSS_SDK=iPhoneOS9.3.sdk
 for a in armv7 armv7s; do
@@ -46,7 +65,7 @@ done
 # llvm-ranlib does not write for this archive, so the members are repacked with llvm-ar --format=darwin.
 for a in armv7 armv7s; do
   if [ ! -f "ossl-$a/libssl.a" ]; then
-    ( cd "ossl-$a"; make -j"$(nproc)" libssl.a AR="$B/llvm-ar r" RANLIB="$B/llvm-ranlib" ) || true
+    ( cd "ossl-$a"; make -j"$(nproc)" libssl.a AR="$B/llvm-ar" RANLIB="$B/llvm-ranlib" ) || true
     if [ -f "ossl-$a/libssl.a" ]; then
       t="$(mktemp -d)"; abs="$PWD/ossl-$a/libssl.a"
       ( cd "$t" && "$B/llvm-ar" x "$abs" && "$B/llvm-ar" --format=darwin rcs new.a *.o ) && cp "$t/new.a" "$abs"
@@ -56,4 +75,6 @@ for a in armv7 armv7s; do
 done
 "$B/lipo" -create ossl-armv7/libssl.a ossl-armv7s/libssl.a -output openssl/lib/libssl.a
 rm -rf openssl/include; cp -r ossl-armv7/include openssl/include
+fi
 echo "Ready: make TC=toolchain ipa"
+[ "$OLD" = 0 ] || echo "OpenSSL 1.1.1w: make TC=toolchain OSSL=1.1.1 ipa"

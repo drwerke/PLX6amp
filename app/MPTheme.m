@@ -87,6 +87,23 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
         CGContextFillEllipseInRect(c, CGRectMake(54, 68, 24, 20));
         CGContextFillRect(c, CGRectMake(72, 36, 8, 44));
         CGContextFillRect(c, CGRectMake(72, 36, 22, 10));
+    } else if ([n isEqualToString:@"tag"]) {
+        CGContextSetLineWidth(c, 8);
+        CGContextMoveToPoint(c, 10, 14);
+        CGContextAddLineToPoint(c, 50, 14);
+        CGContextAddLineToPoint(c, 90, 54);
+        CGContextAddLineToPoint(c, 52, 92);
+        CGContextAddLineToPoint(c, 10, 50);
+        CGContextClosePath(c);
+        CGContextStrokePath(c);
+        CGContextFillEllipseInRect(c, CGRectMake(23, 27, 16, 16));
+    } else if ([n isEqualToString:@"calendar"]) {
+        CGContextSetLineWidth(c, 8);
+        CGContextStrokeRect(c, CGRectMake(12, 18, 76, 70));
+        CGContextFillRect(c, CGRectMake(12, 18, 76, 18));
+        CGContextFillRect(c, CGRectMake(27, 6, 10, 20));
+        CGContextFillRect(c, CGRectMake(63, 6, 10, 20));
+        for (int i = 0; i < 6; i++) CGContextFillRect(c, CGRectMake(26 + 18 * (i % 3), 49 + 18 * (i / 3), 12, 10));
     } else if ([n isEqualToString:@"queue"]) {
         for (int i = 0; i < 3; i++) {
             CGContextFillRect(c, CGRectMake(30, 19 + 26 * i, 62, 10));
@@ -103,6 +120,10 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
         }
     } else if ([n isEqualToString:@"more"]) {
         for (int i = 0; i < 3; i++) CGContextFillEllipseInRect(c, CGRectMake(10 + 32 * i, 42, 16, 16));
+    } else if ([n isEqualToString:@"download"]) {
+        CGContextSetLineWidth(c, 11);
+        const CGFloat a[] = { 26, 40, 50, 64, 74, 40 }, b[] = { 50, 10, 50, 62 }, t[] = { 14, 68, 14, 88, 86, 88, 86, 68 };
+        MPLineTo(c, a, 3); MPLineTo(c, b, 2); MPLineTo(c, t, 4);
     } else if ([n isEqualToString:@"down"]) {
         CGContextSetLineWidth(c, 12);
         const CGFloat a[] = { 18, 36, 50, 68, 82, 36 }; MPLineTo(c, a, 3);
