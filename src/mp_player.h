@@ -80,6 +80,9 @@ typedef struct {
     uint32_t late_calls;       /* audio callbacks that came much later than the block before them lasts */
     uint32_t late_max_ms;      /* longest such interval */
     int mode;                  /* mp_track.mode of the audio being heard, 0 = not known yet */
+    /* seeks in streamed originals: how many, and what the last one took from the opening to the point reached */
+    uint32_t seeks;
+    int seek_requests, seek_kb, seek_ms;
 } mp_status;
 
 typedef struct mp_player mp_player;

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.3 (2026-12-24, pre-release)
+
+Tried on an iPhone 3GS on the local network: sound after 0.9-1.4 s in four seeks (0.8-6.4 s in four with 0.6.1).
+
+- Seeking in a streamed FLAC takes fewer requests: the place is found in one or a few reads and the connection is reused.
+- Diagnostics: requests, KB and time of every seek.
+
 ## 0.6.2 (2026-12-24, pre-release)
 
 Tried briefly on an iPhone 3GS: a real server converted to AAC at 320 and 192 kbps and the phone played it.

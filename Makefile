@@ -27,7 +27,7 @@ SSLLIBS := $(SSL)/lib/libssl.a $(SSL)/lib/libcrypto.a
 ARCHS := armv7 armv7s
 # app name
 NAME := PLX6amp
-VERSION := 0.6.2
+VERSION := 0.6.3
 BUNDLE := org.example.plx6amp
 FLAGS = -target $(1)-apple-ios6.0 -arch $(1) -isysroot $(SDK) -miphoneos-version-min=6.0
 # Bug of clang 11 (the compiler of this toolchain) on armv7: its last instruction scheduler can swap a store and a load of

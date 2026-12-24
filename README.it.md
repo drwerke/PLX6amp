@@ -121,3 +121,9 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 2. Saltare a metà, lasciar passare al brano dopo, ripetere fuori casa.
 3. Nel diario la riga "decision (AAC asked)" dice contenitore e codec scelti dal server; "asking MP3" indica il ripiego.
 4. Tornare a MP3: tutto come nella 0.6.1.
+
+### 0.6.3: spostarsi dentro un FLAC (fatto sul 3GS: 0,9-1,4 s, passaggio al brano dopo senza pause)
+
+1. Spostarsi con la barra del tempo: avanti, indietro, vicino alla fine, più volte di seguito. Nel diario "seek: N requests, K KB, M ms".
+2. Cambiare brano mentre si sta spostando: immediato.
+3. Lasciar finire il brano dopo uno spostamento: passaggio senza pause.

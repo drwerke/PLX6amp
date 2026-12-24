@@ -17,6 +17,7 @@
 
 #define BLOCK 2048             /* stereo samples per decoding round */
 #define MARKS 32
+#define SEEK_HEADER (64 * 1024)   /* asked first when opening to seek: the metadata */
 
 /* where the previous track ended in the ring: what a crossfade needs to know about it */
 typedef struct { int valid, item; uint32_t end, seg; long long dur_ms; } mp_tail;
@@ -355,6 +356,9 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
     int late;
 
     *got_ms = 0; *again = 0; *err = MP_E_PROTO; *status = 0;
+    /* this one is opened to seek inside it */
+    int to_seek = start_ms > 0 && !t->at_offset && !t->positioned && !t->file_off && t->codec->seek;
+    long long opened = now_us();
     mp_head *head = NULL;
     if (fresh && p->head_fn && !start_ms && !t->at_offset && !t->positioned && !t->file_off)
         head = p->head_fn(p->head_ctx, t->url);
@@ -363,7 +367,8 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
         pthread_mutex_lock(&p->mu);
         p->st.prepared = 1;
         pthread_mutex_unlock(&p->mu);
-    } else if (!mp_stream_open(&s, p->cfg, t->url, t->headers, &p->cancel, &info)) {
+    } else if (!(to_seek ? mp_stream_open_start(&s, p->cfg, t->url, t->headers, &p->cancel, &info, SEEK_HEADER)
+                         : mp_stream_open(&s, p->cfg, t->url, t->headers, &p->cancel, &info))) {
         if (stop_requested(p)) return T_STOP;
         *err = info.err ? info.err : MP_E_PROTO;
         *status = info.status;
@@ -378,6 +383,14 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
         else if (mp_err_is_network(s.err)) { *err = s.err; res = T_NET; }
         else if (t->fallback) { *again = 1; *status = 200; }
         goto out;
+    }
+    if (to_seek && s.fd < 0) {
+        pthread_mutex_lock(&p->mu);
+        p->st.seeks++;
+        p->st.seek_requests = s.requests;
+        p->st.seek_kb = (int)(s.bytes / 1024);
+        p->st.seek_ms = (int)((now_us() - opened) / 1000);
+        pthread_mutex_unlock(&p->mu);
     }
     note_mode(p, t->mode);
     if (t->at_offset) discard = start_ms % 1000 * MP_RATE / 1000;    /* the requested offset is in whole seconds */

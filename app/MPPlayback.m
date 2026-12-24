@@ -265,7 +265,7 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     mp_prep *_prep;                 // beginning of the next track; made with the engine
     CFAbsoluteTime _loadAt, _pausedAt;
     BOOL _soundLogged, _waitLogged;
-    uint32_t _loggedLate;
+    uint32_t _loggedLate, _loggedSeeks;
 }
 
 + (MPPlayback *)shared
@@ -604,6 +604,7 @@ static int MPKeepPreparing(void *player)      // fetch thread
     if (_player) { mp_player_stop(_player); mp_player_tap(_player); }
     _loadAt = CFAbsoluteTimeGetCurrent();
     _soundLogged = _waitLogged = NO;
+    _loggedSeeks = 0;
     _currentItem = item;
     _pos = _lastPos = ms;
     _loaded = NO;
@@ -1265,6 +1266,10 @@ static int MPKeepPreparing(void *player)      // fetch thread
     if (!_waitLogged && s.wait_ms >= 0) {
         _waitLogged = YES;
         MPDiag(@"server answered in %d ms%@", s.wait_ms, s.prepared ? @" (after the prepared part)" : @"");
+    }
+    if (s.seeks != _loggedSeeks) {
+        _loggedSeeks = s.seeks;
+        MPDiag(@"seek: %d requests, %d KB, %d ms", s.seek_requests, s.seek_kb, s.seek_ms);
     }
     if (s.late_calls != _loggedLate) {
         _loggedLate = s.late_calls;
