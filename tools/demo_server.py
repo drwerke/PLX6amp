@@ -19,7 +19,7 @@ from urllib.parse import parse_qs, urlsplit, quote
 SEED = 20261223
 SECTION = "9"
 MACHINE = "plx6amp-demo-server"
-VERSION_STAMP = 1700000001          # part of every artwork path: change it if the covers change
+VERSION_STAMP = 1700000002          # part of every artwork path: change it if the covers change
 RATE, BLOCK = 44100, 4096
 
 # ---------------------------------------------------------------------------------------------- the invented library
@@ -30,12 +30,12 @@ ARTISTS = [  # name, genre, albums (title, year)
     ("Velvet Tidewater", "Downtempo", [("Low Sun Harbour", 2014), ("Brine & Amber", 2017), ("Slow Lagoon", 2021)]),
     ("Juniper Static", "Shoegaze", [("Fuzz Orchard", 2012), ("Every Window Humming", 2015), ("Antenna Bloom", 2020)]),
     ("Cobalt Wrenfield", "Jazz", [("Blue Hour Ledger", 2009), ("Rain on the Mezzanine", 2013), ("Quartet for a Quiet Street", 2024)]),
-    ("Ada Fennimore", "Neo-Classical", [("Studies in Lamplight", 2018), ("Winter Preludes", 2021),
+    ("Ada Fennimore", "Neo-Classical", [("Studies in Lamplight", 2018), ("Preludes for a Cold Kitchen", 2021),
                                         ("A Very Long Letter to the Lighthouse Keeper Who Never Wrote Back", 2025)]),
     ("Saltglass Almanac", "Ambient", [("Tidal Index", 2015), ("Fog Calendar", 2019)]),
     ("Poppy Nightjar", "Synth Pop", [("Neon Allotment", 2020), ("Cassette Summer Forever", 2024)]),
     ("Orrery Club", "Electronic", [("Clockwork Satellites", 2017), ("Apogee Dance", 2022)]),
-    ("Hollow Pine Assembly", "Post-Rock", [("Ridges", 2011), ("The Valley Keeps Its Own Time", 2016)]),
+    ("Hollow Pine Assembly", "Post-Rock", [("Ridgeline Psalms", 2011), ("The Valley Keeps Its Own Time", 2016)]),
     ("Mirabel Quince", "Soul", [("Honey Stairwell", 2013), ("Marigold Hours", 2018)]),
     ("Nimbus & the Slow Trains", "Alt Country", [("Platform Nine Lullabies", 2010), ("Dust on the Timetable", 2014)]),
 ]
@@ -147,9 +147,10 @@ class Library:
                        accountID=42 if n % 9 == 4 else 1, deviceID=1, grandparentThumb=artist["thumb"],
                        parentKey="/library/metadata/%s" % album["ratingKey"],
                        grandparentKey="/library/metadata/%s" % artist["ratingKey"])
-            if n % 37 == 5:                                  # removed, the key is still in the row
+            # the removed ones start further down: the first screen of the History shows only real tracks
+            if n > 40 and n % 37 == 5:                       # removed, the key is still in the row
                 row.update(ratingKey="93999%03d" % n, key="/library/metadata/93999%03d" % n, title="Removed Song %d" % n)
-            elif n % 53 == 7:                                # removed, and the row has no key
+            elif n > 40 and n % 53 == 7:                     # removed, and the row has no key
                 del row["ratingKey"], row["key"]
                 row["title"] = "Forgotten Song"
             rows.append(row)
@@ -535,20 +536,15 @@ def paint_artist(im, u, rnd, index, title, pal):
     """Emblems that read well as small pictures."""
     bg1, bg2, a, b, c3 = pal
     n, style = im.n, index % 4
-    if style == 0:                                    # monogram
-        im.background(bg1, bg2, True)
-        im.disc(rnd.uniform(62, 80) * u, rnd.uniform(20, 36) * u, 30 * u, a, 0.9)
-        im.disc(rnd.uniform(16, 34) * u, rnd.uniform(66, 84) * u, 34 * u, c3, 0.75)
-        letters = "".join(w[0] for w in title.upper().split() if w[0].isalpha() and w != "THE")[:2]
-        unit = 7.0 * u
-        x = 50 * u - (len(letters) * 6 - 1) * unit / 2
-        ink = (250, 246, 236) if sum(bg1) < 380 else (30, 28, 40)
-        for ch in letters:
-            for r, bits in enumerate(FONT.get(ch, FONT[" "])):
-                for c, bit in enumerate(bits):
-                    if bit == "1":
-                        im.rect(x + c * unit, 26 * u + r * unit, x + (c + 1.04) * unit, 26 * u + (r + 1.04) * unit, ink)
-            x += 6 * unit
+    if style == 0:                                    # a moon and its orbits
+        im.background(bg1, mix(bg1, bg2, 0.8), True)
+        cx, cy = rnd.uniform(44, 56) * u, rnd.uniform(44, 56) * u
+        for i, r in enumerate((44, 33, 22)):
+            im.disc(cx, cy, r * u, b, 0.45, hole=(r - 0.8) * u)
+            t = rnd.uniform(0, 2 * math.pi)
+            im.disc(cx + r * u * math.cos(t), cy + r * u * math.sin(t), (6.5 - 1.3 * i) * u, (a, c3, b)[i])
+        im.disc(cx, cy, 12 * u, a)
+        im.disc(cx + 2.4 * u, cy - 2.4 * u, 8 * u, mix(a, b, 0.35))
     elif style == 1:                                  # burst
         im.background(a, mix(a, bg1, 0.3))
         cx, cy, turn = rnd.uniform(30, 70) * u, rnd.uniform(40, 70) * u, rnd.uniform(0, 1)
@@ -587,9 +583,10 @@ def paint(kind, key, title, n):
         paint_artist(im, u, rnd, index, title, pal)
         return im.png()
     if kind == "playlist":                            # four little squares, like a collage
-        for q in range(4):
-            x, y = (q % 2) * 50 * u, (q // 2) * 50 * u
-            p = PALETTES[(index * 2 + q * 3 + 1) % len(PALETTES)]
+        for slot in range(4):
+            q = (slot + index) % 4 if index % 2 == 0 else (index - slot) % 4
+            x, y = (slot % 2) * 50 * u, (slot // 2) * 50 * u
+            p = PALETTES[(index * 3 + q * 3 + 1) % len(PALETTES)]
             im.rect(x, y, x + 50 * u, y + 50 * u, p[0])
             if q % 3 == 0:
                 im.disc(x + 25 * u, y + 25 * u, 17 * u, p[2])
@@ -681,7 +678,7 @@ def paint(kind, key, title, n):
             y, step = y + step, step * 1.35
     if titled:
         dark = sum(bg1) < 380
-        im.rect(0, 68 * u, n, n, bg1, 0.62)
+        im.rect(0, 68 * u, n, n, bg1, 0.84)
         im.text(title, (250, 246, 236) if dark else (30, 28, 40), 0.04)
     return im.png()
 

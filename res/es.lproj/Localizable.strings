@@ -309,3 +309,7 @@
 "dl.search" = "Buscar en las descargas";
 "search.localOffline" = "Servidor no accesible: resultados de tus descargas";
 "search.localConnecting" = "Buscando el servidor: resultados de tus descargas";
+
+/* audio output */
+"ax.output" = "Salida de audio";
+"output.on" = "En %@";

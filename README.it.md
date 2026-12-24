@@ -21,10 +21,11 @@ e uso fuori casa erano già stati provati con versioni precedenti.
 Download provati sul 3GS: scaricamento e ascolto senza rete. Su un iPad 4 (iOS 6.1.3, armv7s) una sola breve sessione con la
 0.4.0: accesso, collegamento locale e ascolto, senza crash.
 
-La 0.5.0 è stata solo aperta sul 3GS per circa un minuto, con ascolto FLAC e senza crash.
+Sul 3GS la 0.5.0 è stata aperta con ascolto FLAC e senza crash; cronologia confermata con un server vero. Testi, statistiche
+e le altre schermate nuove sono state viste solo con il server dimostrativo.
 
-**Non ancora confermati su dispositivo:** tutte le novità della 0.5.0 (testi, scorrimento della copertina, ricerca nei download,
-cronologia e statistiche; le risposte del server vero sono in parte ipotesi), modifica delle playlist, indice alfabetico, generi e decenni,
+**Non ancora confermati su dispositivo:** il selettore d'uscita (0.5.1), testi da un server vero, statistiche su una libreria vera,
+scorrimento della copertina, ricerca nei download, modifica delle playlist, indice alfabetico, generi e decenni,
 livellamento del volume, voti, timer di spegnimento, conversione MP3 nella forma attuale, uso su rete mobile dalla 0.4.0 in poi. Il messaggio mostrato premendo play mentre il server è ancora in ricerca è solo compilato.
 
 ## Prove sul telefono (prima il 3GS, in ordine di rischio)
@@ -91,3 +92,9 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 5. Cronologia: solo i propri ascolti, giorni e orari giusti; un ascolto fatto senza rete compare?
 6. Statistiche: quattro periodi, tempo di lettura, RAM, annullamento, riapertura senza rete.
 7. Tutto anche su iPad nei due orientamenti.
+
+### 0.5.1: uscita audio (da fare)
+
+1. In riproduzione: il pulsante compare solo con un altro dispositivo disponibile (AirPlay o Bluetooth); scegli l'uscita.
+2. Spegni quel dispositivo durante l'ascolto: la musica va in pausa. Ripeti durante una telefonata: non deve ripartire da sola.
+3. Torna a «iPhone» dal menu; prova anche su iPad ruotato e con VoiceOver.

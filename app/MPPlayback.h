@@ -54,6 +54,8 @@ extern NSString *const MPQueueChanged;
 - (long long)positionMs;
 - (BOOL)buffering;
 - (NSString *)formatText;                                 // "Original FLAC", "MP3 320"...
+// name the system gives to the active output; nil for the speaker, the receiver and wired headphones
+- (NSString *)externalOutputName;
 - (NSString *)statsText;
 - (void)saveState;
 // sleep timer: fade to silence in ms (0 = full volume again); pause before the next track

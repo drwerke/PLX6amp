@@ -126,7 +126,23 @@ server.history = "shared"
 assert {r["accountID"] for r in get(H + "&accountID=1", 0, 1000)["Metadata"]} == {42}
 server.history = "denied"
 assert ask("GET", H)[0] == 403
+server.history = "owner"
 print("ok    history: order, pages, accounts, removed tracks, refused")
+
+# the screenshot tour (demo/MPDemo.m): its albums exist, the track it plays has timed lyrics, every picture can be drawn
+for key in ("92000004", "92000005", "92000010", "92000013"):
+    assert get("/library/metadata/%s" % key)["Metadata"][0]["type"] == "album"
+    assert get("/library/metadata/%s/children" % key)["totalSize"] >= 7
+playing = get("/library/metadata/92000004/children")["Metadata"][3]["ratingKey"]
+streams = get("/library/metadata/%s" % playing)["Metadata"][0]["Media"][0]["Part"][0]["Stream"]
+assert any(st["streamType"] == 4 and st["timed"] for st in streams)
+pictures = [d.get("thumb") or d.get("composite") for d in
+            server.library.albums + server.library.artists + server.library.playlists]
+for thumb in pictures:
+    with urlopen(BASE + "/photo/:/transcode?width=64&height=64&url=%s" % quote(thumb, safe=""), timeout=10) as r:
+        assert r.read(4) == b"\x89PNG", thumb
+assert all("Song" not in r["title"] for r in get(H + "&accountID=1", 0, 30)["Metadata"])
+print("ok    screenshot tour: albums, lyrics, artwork, a tidy first screen of history")
 
 server.shutdown()
 server.server_close()

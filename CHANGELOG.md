@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.1 (2026-12-24, pre-release)
+
+- Audio output picker (AirPlay, Bluetooth) in "Now playing"; iOS shows it only when there is another output. Compiled only.
+- Fixed: music no longer resumes on the speaker if the output in use disappears during a call or an alarm.
+- Screenshots in the README, taken on an iPhone 3GS by a separate demo build (`make demo`) with an invented library.
+
 ## 0.5.0 (2026-12-24, pre-release)
 
 The C code behind the new screens passes the host tests. On a device (iPhone 3GS) this version has only been opened for

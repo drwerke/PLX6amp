@@ -136,6 +136,16 @@ int MPResolveTrack(NSDictionary *t, MPServer *srv, int kbps, int attempt, long l
     return 1;
 }
 
+static AVAudioSessionPortDescription *MPOutputPort(AVAudioSessionRouteDescription *route)
+{
+    return [route.outputs count] ? [route.outputs objectAtIndex:0] : nil;
+}
+
+static BOOL MPBuiltIn(NSString *port)      // the device's own speaker or earpiece
+{
+    return [port isEqualToString:AVAudioSessionPortBuiltInSpeaker] || [port isEqualToString:AVAudioSessionPortBuiltInReceiver];
+}
+
 #define HISTORY 50      // past tracks kept in the queue while it is being refilled
 
 // element `index` of a server list: one request for one track. Call from a network thread.
@@ -375,6 +385,13 @@ static int MPFadeC(void *ctx, int from, int to)
     if ([[MPDownloads shared] hasTrack:t]) return [NSString stringWithFormat:L(@"format.local"), codec];
     if (srv && !MPDirectCodec(t, kbps)) return [NSString stringWithFormat:L(@"format.converted"), codec, kbps ?: 320];
     return [NSString stringWithFormat:L(@"format.original"), codec];
+}
+
+- (NSString *)externalOutputName
+{
+    AVAudioSessionPortDescription *out = MPOutputPort([AVAudioSession sharedInstance].currentRoute);
+    if (!out || MPBuiltIn(out.portType) || [out.portType isEqualToString:AVAudioSessionPortHeadphones]) return nil;
+    return out.portName;
 }
 
 - (NSString *)statsText
@@ -1085,7 +1102,16 @@ static int MPFadeC(void *ctx, int from, int to)
 - (void)routeChanged:(NSNotification *)n
 {
     NSUInteger why = [[n.userInfo objectForKey:AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue];
-    if (why == AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
-        MPMain(^{ MPDiag(@"audio output unplugged: pause"); [self pause]; });
+    NSString *was = MPOutputPort([n.userInfo objectForKey:AVAudioSessionRouteChangePreviousRouteKey]).portType;
+    MPMain(^{
+        NSString *port = MPOutputPort([AVAudioSession sharedInstance].currentRoute).portType;
+        MPDiag(@"audio route change %lu: %@", (unsigned long)why, port ?: @"none");     // the type only, never the name
+        // headphones unplugged, Bluetooth or AirPlay gone; an output that appears changes nothing
+        if (why != AVAudioSessionRouteChangeReasonOldDeviceUnavailable) return;
+        // lost during a call or an alarm: the end of the interruption must not restart the music on the speaker
+        if (was && !MPBuiltIn(was) && MPBuiltIn(port)) _interrupted = NO;
+        MPDiag(@"audio output lost: pause");
+        [self pause];
+    });
 }
 @end

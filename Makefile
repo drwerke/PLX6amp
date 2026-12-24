@@ -27,7 +27,7 @@ SSLLIBS := $(SSL)/lib/libssl.a $(SSL)/lib/libcrypto.a
 ARCHS := armv7 armv7s
 # app name
 NAME := PLX6amp
-VERSION := 0.5.0
+VERSION := 0.5.1
 BUNDLE := org.example.plx6amp
 FLAGS = -target $(1)-apple-ios6.0 -arch $(1) -isysroot $(SDK) -miphoneos-version-min=6.0
 # Bug of clang 11 (the compiler of this toolchain) on armv7: its last instruction scheduler can swap a store and a load of
@@ -43,8 +43,14 @@ CSRC := $(wildcard src/*.c)
 MSRC := $(wildcard app/*.m)
 HDR := $(wildcard src/*.h app/*.h)
 
-.PHONY: all ipa check tools test clean ssltest
+.PHONY: all ipa check demo tools test clean ssltest
 all: ipa
+
+PLIST := app/Info.plist
+ENTITLEMENTS := app/entitlements.plist
+# demonstration variant for the screenshots, see demo/demo.mk; -B: everything is compiled again, so a new DEMO_URL is used
+demo:
+	$(MAKE) -B ipa DEMO=1
 
 # defined only when a library is missing (so that make -B does not run it)
 ifneq ($(words $(wildcard $(SSLLIBS))),2)
@@ -54,13 +60,17 @@ $(SSLLIBS):
 	@false
 endif
 
+ifeq ($(DEMO),1)
+include demo/demo.mk
+endif
+
 define ARCH_RULES
 $(BUILD)/$(1)/%.o: src/%.c $(HDR) | $(SSLLIBS)
 	@mkdir -p $$(@D)
-	$(B)clang $(call FLAGS,$(1)) -std=gnu99 -O2 $(SAFE) $(WARN) $(INC) -c $$< -o $$@
+	$(B)clang $(call FLAGS,$(1)) -std=gnu99 -O2 $(SAFE) $(WARN) $(INC) $$(EXTRA) -c $$< -o $$@
 $(BUILD)/$(1)/%.o: app/%.m $(HDR) | $(SSLLIBS)
 	@mkdir -p $$(@D)
-	$(B)clang $(call FLAGS,$(1)) -x objective-c -std=gnu99 -O2 -fobjc-arc $(SAFE) $(WARN) $(INC) -c $$< -o $$@
+	$(B)clang $(call FLAGS,$(1)) -x objective-c -std=gnu99 -O2 -fobjc-arc $(SAFE) $(WARN) $(INC) $$(EXTRA) -c $$< -o $$@
 # no -fobjc-arc when linking: it would look for libarclite
 $(BUILD)/$(1)/$(NAME): $(patsubst src/%.c,$(BUILD)/$(1)/%.o,$(CSRC)) $(patsubst app/%.m,$(BUILD)/$(1)/%.o,$(MSRC)) $(SSLLIBS)
 	$(B)clang $(call FLAGS,$(1)) -Wl,-dead_strip -fuse-ld=$(abspath $(B)ld) -o $$@ $$(filter %.o,$$^) $(SSLLIBS) -lz $(FRAMEWORKS) 2>$$@.log; \
@@ -73,12 +83,12 @@ ipa: $(foreach a,$(ARCHS),$(BUILD)/$(a)/$(NAME))
 	mkdir -p $(OUT)/Payload/$(NAME).app
 	$(B)lipo -create -output $(OUT)/Payload/$(NAME).app/$(NAME) $^
 	$(B)strip -S -x $(OUT)/Payload/$(NAME).app/$(NAME)
-	sed -e 's/@NAME@/$(NAME)/g' -e 's/@VERSION@/$(VERSION)/g' app/Info.plist > $(OUT)/Payload/$(NAME).app/Info.plist
+	sed -e 's/@NAME@/$(NAME)/g' -e 's/@VERSION@/$(VERSION)/g' $(PLIST) > $(OUT)/Payload/$(NAME).app/Info.plist
 	cp res/cacert.pem res/img/*.png LICENSE LICENSE-EXCEPTION $(OUT)/Payload/$(NAME).app/
 	python3 -I tools/third_party_notices.py $(OSSL) THIRD_PARTY.md $(OUT)/Payload/$(NAME).app/THIRD_PARTY.md
 	cp -r res/*.lproj $(OUT)/Payload/$(NAME).app/
 	python3 -I tools/neutral_paths.py $(OUT)/Payload/$(NAME).app/$(NAME)
-	$(B)ldid -Sapp/entitlements.plist -I$(BUNDLE) $(OUT)/Payload/$(NAME).app/$(NAME)
+	$(B)ldid -S$(ENTITLEMENTS) -I$(BUNDLE) $(OUT)/Payload/$(NAME).app/$(NAME)
 	cd $(OUT) && zip -qryX $(NAME).ipa Payload
 	@ls -l $(OUT)/$(NAME).ipa
 

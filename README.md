@@ -1,4 +1,4 @@
-# PLX6amp 0.5.0
+# PLX6amp 0.5.1
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -7,11 +7,19 @@ No Plex logo or artwork is used: the look and the icons are original and drawn i
 For iPhone 3GS / iPad and other armv7 devices on iOS 6, jailbroken with AppSync Unified. Free software.
 Italian summary with the on-device test plan: [README.it.md](README.it.md).
 
-*Screenshots: to be added.*
+## Screenshots
+
+Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are made](docs/SCREENSHOTS.md)).
+
+![Home, Now Playing, timed lyrics and the queue on an iPhone](docs/screenshots/iphone-playing.png)
+
+![Menu, albums, an album page and genres on an iPhone](docs/screenshots/iphone-library.png)
+
+![Equalizer, history and statistics on an iPhone](docs/screenshots/iphone-more.png)
 
 ## Status
 
-**0.5.0 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.5.1 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -31,10 +39,11 @@ On an iPad 4 (iOS 6.1.3, armv7s) 0.4.0 has had one short session only: sign-in, 
 
 Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, use away from home.
 
-0.5.0 has only been opened on the 3GS for about a minute, with FLAC playback and no crash.
+0.5.0 has been opened on the 3GS with FLAC playback and no crash; the history was checked against a real server. Lyrics,
+statistics and the other new screens have been seen on the 3GS with the demonstration server only.
 
-**Not confirmed on a device yet:** everything new in 0.5.0 (lyrics, artwork swipe, download search, history and statistics;
-how a real server answers for lyrics and history is partly an assumption), the message shown when play is pressed while
+**Not confirmed on a device yet:** the audio output picker (0.5.1), lyrics from a real server (how it answers is
+partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
 levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, and use
 on a mobile network since 0.4.0.
@@ -65,6 +74,7 @@ on a mobile network since 0.4.0.
 - Search in the downloads, also without a network.
 - History of what was listened to, and statistics computed on the device; without access to the server's history, the most
   played tracks.
+- AirPlay and Bluetooth output from "Now playing".
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
@@ -163,6 +173,7 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 - M4A originals are converted. A downloaded album, playlist or Favorites list does not follow later changes on its own
   (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
   reach the server with the time of the report.
+- Output latency is not compensated: on AirPlay and Bluetooth the position and timed lyrics run ahead of the sound.
 - Lyrics: at most 512 KB and 5000 lines, UTF-8 only.
 - Statistics cover the last 10,000 plays on devices with 256 MB of memory, 50,000 on the others. Listening time is an
   estimate (plays times length). Plays made offline may be missing from the server's history.

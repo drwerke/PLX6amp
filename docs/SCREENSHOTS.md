@@ -3,6 +3,26 @@
 `tools/demo_server.py` is a stand-in server with a made-up library (12 artists, 30 albums, 255 tracks, 5 playlists, one of them smart), covers
 drawn in code and quiet synthetic FLAC audio. Use it so that no real artwork or title ends up in the pictures.
 
+## The automatic tour
+
+`make demo` builds **PLX6amp Demo**, a variant that connects to the demo server by itself, walks through the screens, saves
+each one as a PNG and shows a message when done. It installs beside the app and cannot reach its data: other identifier and
+container, no Keychain calls at all, no requests to anything but the address given at build time. It is never published.
+
+    python3 -I tools/demo_server.py --host 0.0.0.0          # leave it running
+    make demo DEMO_URL=http://COMPUTER_ADDRESS:32480 tools  # DEMO_LANG=it for Italian pictures
+    tools/demo_device.sh install root@DEVICE_ADDRESS
+
+Turn on Do Not Disturb and open "PLX6amp Demo". Keep it in front with the screen unlocked until the message (a few
+minutes; the audio is muted). Lay an iPad flat on a table: it takes every picture in landscape and then in portrait. Then:
+
+    tools/demo_device.sh fetch root@DEVICE_ADDRESS          # into build/demo/shots-DATE, with tour.log
+    python3 -I tools/make_screenshots.py build/demo/shots-DATE [OTHER_FOLDER]   # into docs/screenshots (needs Pillow)
+
+Remove the variant by holding its icon and tapping the cross. The pictures are drawn by the app from its own windows,
+without the status bar; if a control looks wrong in them (the equalizer switch is the one to check), build again with
+`DEMO_CAPTURE=screen` to photograph the screen itself. The rest of this page is for taking pictures by hand.
+
 ## Start
 
     python3 -I tools/demo_server.py --host 0.0.0.0      # port 32480; --port to change it, Ctrl+C to stop

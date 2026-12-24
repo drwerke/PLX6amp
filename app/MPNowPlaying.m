@@ -11,6 +11,7 @@
 #import "MPSleep.h"
 #import "MPSwipeCover.h"
 #import "MPTheme.h"
+#import <MediaPlayer/MediaPlayer.h>
 
 #pragma mark - queue
 
@@ -96,6 +97,16 @@
 }
 @end
 
+#pragma mark - audio output
+
+// The system's AirPlay / Bluetooth picker: iOS shows its button only while there is another output to choose.
+@interface MPOutputButton : MPVolumeView
+@end
+
+@implementation MPOutputButton
+- (CGRect)routeButtonRectForBounds:(CGRect)bounds { return bounds; }      // the whole view is the touch area
+@end
+
 #pragma mark - now playing
 
 @interface MPNowPlayingController () <UIActionSheetDelegate>
@@ -119,6 +130,8 @@
     UIButton *_heart, *_more;
     NSString *_ratedKey;            // track whose rating was asked to the server
     NSDictionary *_sheetTrack;
+    MPOutputButton *_output;
+    BOOL _external;                 // the sound goes to AirPlay, Bluetooth...: amber button
 }
 
 - (id)init
@@ -135,6 +148,14 @@
     [b addTarget:self action:a forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:b];
     return b;
+}
+
+- (void)outputColor:(UIColor *)color
+{
+    UIImage *img = MPIcon(@"output", 22, color);
+    [_output setRouteButtonImage:img forState:UIControlStateNormal];
+    [_output setRouteButtonImage:img forState:UIControlStateHighlighted];
+    [_output setRouteButtonImage:img forState:UIControlStateSelected];
 }
 
 // thin bar: elapsed part amber, rest grey, small knob
@@ -210,6 +231,13 @@
     _heart = [self control:@"ax.favorite" action:@selector(heart)];
     _more = [self control:@"ax.more" action:@selector(more)];
     [_more setImage:MPIcon(@"more", 22, MPSubColor()) forState:UIControlStateNormal];
+    _info.adjustsFontSizeToFitWidth = YES;      // it leaves room for the output button
+    _info.minimumScaleFactor = 0.75;
+    _output = [[MPOutputButton alloc] initWithFrame:CGRectZero];
+    _output.showsVolumeSlider = NO;
+    _output.showsRouteButton = YES;
+    [self outputColor:MPSubColor()];
+    [self.view addSubview:_output];
 }
 
 - (void)viewWillLayoutSubviews
@@ -239,7 +267,9 @@
     _next.frame = CGRectMake(floor(w / 2) + 46, cy - 25, 50, 50);
     _shuffle.frame = CGRectMake(mx + 8, cy - 22, 44, 44);
     _repeat.frame = CGRectMake(mx + mw - 52, cy - 22, 44, 44);
-    _info.frame = CGRectMake(12, MIN(h - 17, cy + 36), w - 24, 15);
+    // the output button sits at the end of the info line, under "repeat"; nothing moves when iOS hides it
+    _info.frame = CGRectMake(mx + 54, MIN(h - 17, cy + 36), mw - 108, 15);
+    _output.frame = CGRectMake(mx + mw - 52, MIN(h - 32, _info.frame.origin.y - 8), 44, 32);
     [self refresh];
 }
 
@@ -287,6 +317,17 @@
         _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", sleep, _info.text] : sleep;
         _info.textColor = MPAccentColor();
     }
+    NSString *output = [p externalOutputName];
+    if (t && output && !p.lastError) {
+        NSString *on = [NSString stringWithFormat:L(@"output.on"), output];
+        _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", _info.text, on] : on;
+    }
+    if (_external != (output != nil)) {
+        _external = output != nil;
+        [self outputColor:_external ? MPAccentColor() : MPSubColor()];
+    }
+    for (UIView *v in _output.subviews)         // VoiceOver: our icon has no name of its own
+        if ([v isKindOfClass:[UIButton class]]) { v.accessibilityLabel = L(@"ax.output"); v.accessibilityValue = output; }
     _heart.hidden = _more.hidden = !t;
     if (t && ![[t objectForKey:@"k"] isEqualToString:_ratedKey]) {
         _ratedKey = [[t objectForKey:@"k"] copy];

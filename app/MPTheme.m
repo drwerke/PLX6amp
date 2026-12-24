@@ -131,6 +131,14 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
         CGContextSetLineWidth(c, 11);
         const CGFloat a[] = { 26, 40, 50, 64, 74, 40 }, b[] = { 50, 10, 50, 62 }, t[] = { 14, 68, 14, 88, 86, 88, 86, 68 };
         MPLineTo(c, a, 3); MPLineTo(c, b, 2); MPLineTo(c, t, 4);
+    } else if ([n isEqualToString:@"output"]) {         // audio output: a loudspeaker with two waves
+        CGContextFillRect(c, CGRectMake(6, 35, 18, 30));
+        MPTri(c, 10, 50, 48, 12, 48, 88);
+        CGContextSetLineWidth(c, 8);
+        for (int i = 0; i < 2; i++) {
+            CGContextAddArc(c, 46, 50, 22 + 20 * i, (CGFloat)-M_PI / 4, (CGFloat)M_PI / 4, 0);
+            CGContextStrokePath(c);
+        }
     } else if ([n isEqualToString:@"down"]) {
         CGContextSetLineWidth(c, 12);
         const CGFloat a[] = { 18, 36, 50, 68, 82, 36 }; MPLineTo(c, a, 3);
