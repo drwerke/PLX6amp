@@ -33,6 +33,10 @@ extern NSString *const MPQueueChanged;
 - (void)playRandom:(NSString *)path endless:(BOOL)endless done:(void (^)(NSString *error))done;
 // plays `tracks`, then continues with the list `path` from position `next`
 - (void)playTracks:(NSArray *)tracks index:(int)index continuing:(NSString *)path at:(long)next total:(long)total;
+// radio from a track, album, artist or genre (see MPRadio.h, which has the calls for the screens)
+- (void)startRadio:(NSDictionary *)item done:(void (^)(NSString *error))done;
+- (void)stopRadio;
+@property (nonatomic, readonly) BOOL radio;
 - (void)playNext:(NSArray *)tracks;
 - (void)addToQueue:(NSArray *)tracks;
 - (NSArray *)queueItems;                                  // ids in play order

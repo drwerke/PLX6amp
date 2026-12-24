@@ -6,6 +6,7 @@
 #import "MPLyrics.h"
 #import "MPPlayback.h"
 #import "MPPlaylists.h"
+#import "MPRadio.h"
 #import "MPRating.h"
 #import "MPRow.h"
 #import "MPSleep.h"
@@ -46,8 +47,32 @@
 {
     if (_moving) return;
     _items = [[[MPPlayback shared] queueItems] mutableCopy];
+    [self radioHeader];
     [self.tableView reloadData];
 }
+
+// while the radio adds to the queue: a line saying so, with the button that stops it
+- (void)radioHeader
+{
+    if (MPRadioActive() == (self.tableView.tableHeaderView != nil)) return;
+    if (!MPRadioActive()) { self.tableView.tableHeaderView = nil; return; }
+    CGFloat w = self.tableView.bounds.size.width;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 44)];
+    h.backgroundColor = MPBackColor();
+    UILabel *l = MPLabel(CGRectMake(10, 0, w - 140, 44), 13, YES, MPAccentColor());
+    l.text = L(@"radio.on");
+    l.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    [h addSubview:l];
+    UIButton *stop = MPBigButton(L(@"radio.stop"), NO);
+    stop.frame = CGRectMake(w - 126, 6, 116, 32);
+    stop.titleLabel.adjustsFontSizeToFitWidth = YES;
+    stop.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
+    [stop addTarget:self action:@selector(stopRadio) forControlEvents:UIControlEventTouchUpInside];
+    [h addSubview:stop];
+    self.tableView.tableHeaderView = h;
+}
+
+- (void)stopRadio { MPRadioStop(); }
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [_items count]; }
 
@@ -317,6 +342,9 @@
         _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", sleep, _info.text] : sleep;
         _info.textColor = MPAccentColor();
     }
+    if (t && MPRadioActive() && !p.lastError) {
+        _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", L(@"radio.name"), _info.text] : L(@"radio.name");
+    }
     NSString *output = [p externalOutputName];
     if (t && output && !p.lastError) {
         NSString *on = [NSString stringWithFormat:L(@"output.on"), output];
@@ -448,7 +476,8 @@
     UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[_sheetTrack objectForKey:@"t"] delegate:self
         cancelButtonTitle:nil destructiveButtonTitle:nil
         otherButtonTitles:L(@"goto.album"), L(@"goto.artist"), L(@"rating.rate"), L(@"sleep.menu"),
-                          L(@"playlist.add"), L(@"playlist.addQueue"), nil];
+                          L(@"playlist.add"), L(@"playlist.addQueue"),
+                          MPRadioActive() ? L(@"radio.stop") : L(@"radio.start"), nil];
     s.cancelButtonIndex = [s addButtonWithTitle:L(@"cancel")];
     s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
     [s showInView:self.navigationController.view];
@@ -461,6 +490,12 @@
     if (i < 0 || i == s.cancelButtonIndex || !t) return;
     if (i < 2) { MPGoTo(t, i == 1); return; }
     if (i == 4) { [MPPlaylists addItem:t]; return; }
+    if (i == 6) {       // the label as it was shown: the radio may have changed meanwhile
+        if ([[s buttonTitleAtIndex:i] isEqualToString:L(@"radio.stop")]) MPRadioStop();
+        else MPRadioStart(t);
+        [self refresh];
+        return;
+    }
     if (i == 5) {
         MPPlayback *p = [MPPlayback shared];
         NSMutableArray *queue = [NSMutableArray array];

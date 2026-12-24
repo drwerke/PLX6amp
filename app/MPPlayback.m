@@ -7,6 +7,7 @@
 #import "MPDownloads.h"
 #import "MPImages.h"
 #import "MPLevelling.h"
+#import "MPRadio.h"
 #import "MPSleep.h"
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
@@ -147,6 +148,8 @@ static BOOL MPBuiltIn(NSString *port)      // the device's own speaker or earpie
 }
 
 #define HISTORY 50      // past tracks kept in the queue while it is being refilled
+#define RADIO_LOW 4     // the radio adds tracks below this many ahead...
+#define RADIO_FULL 14   // ...up to this many
 
 // element `index` of a server list: one request for one track. Call from a network thread.
 // NO = no answer; *track can stay nil (index past the end, invalid element)
@@ -192,6 +195,7 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     BOOL _endless, _filling, _starved;
     int _srcGen;
     CFAbsoluteTime _retryAt;
+    MPRadio *_radio;                // tracks are added by the radio; never together with _src
 }
 
 + (MPPlayback *)shared
@@ -637,6 +641,10 @@ static int MPFadeC(void *ctx, int from, int to)
     _filling = _starved = NO;
     _retryAt = 0;
     [[NSFileManager defaultManager] removeItemAtPath:[self sourcePath] error:NULL];
+    // something else was chosen: the radio ends, and may continue after it again
+    _radio = nil;
+    [[NSFileManager defaultManager] removeItemAtPath:[self radioPath] error:NULL];
+    [[NSUserDefaults standardUserDefaults] removeObjectForKey:@"radioStopped"];
 }
 
 - (NSString *)sourcePath
@@ -690,8 +698,9 @@ static int MPFadeC(void *ctx, int from, int to)
 // asks the server for the next tracks, 4 at a time; called by the timer (also with the screen locked) and at start
 - (void)fill
 {
+    if (!_src) { [self fillRadio]; return; }
     MPServer *srv = [MPConnection shared].server;
-    if (!_src || _filling || _currentItem < 0 || !srv || CFAbsoluteTimeGetCurrent() < _retryAt) return;
+    if (_filling || _currentItem < 0 || !srv || CFAbsoluteTimeGetCurrent() < _retryAt) return;
     if (![_srcMachine isEqualToString:[[MPConnection shared].record objectForKey:@"machine"] ?: @""]) return;
     int ahead = [self itemsAhead];
     if (ahead < 0) return;
@@ -700,6 +709,7 @@ static int MPFadeC(void *ctx, int from, int to)
     uint32_t idx[4];
     int n = mp_shuffle_take(&_sh, idx, MIN(want, 4), _endless || self.repeatMode == MP_REPEAT_ALL);
     if (!n) {                                      // list finished
+        if (MPRadioContinues() && !self.repeatMode) { BOOL waiting = _starved; [self dropSource]; _starved = waiting; return; }
         if (_starved) { _starved = NO; [self holdAwake:NO]; }
         return;
     }
@@ -734,26 +744,172 @@ static int MPFadeC(void *ctx, int from, int to)
         if ([got objectAtIndex:i] != [NSNull null]) [tracks addObject:[got objectAtIndex:i]];
     }
     if ([got count] < [indices count] || ![tracks count]) _retryAt = CFAbsoluteTimeGetCurrent() + 10;
-    if ([tracks count]) {
-        BOOL last = [self itemsAhead] <= 0;
-        int count = (int)[tracks count], *ids = malloc(count * sizeof *ids);
-        [_lock lock];
-        if (mp_queue_append(_q, count, ids)) [self storeTracks:tracks ids:ids];
-        while (mp_queue_pos(_q, _currentItem) > HISTORY) {
-            int old = mp_queue_at(_q, 0);
-            mp_queue_remove(_q, old);
-            [_tracks removeObjectForKey:[NSNumber numberWithInt:old]];
-        }
-        [_lock unlock];
-        free(ids);
-        [self queueChanged:last];
-        if (_starved) {
-            [_lock lock]; int next = mp_queue_next(_q, _currentItem, 1); [_lock unlock];
-            if (next >= 0) { _starved = NO; [self load:next at:0 play:YES]; }
-        }
-    }
+    if ([tracks count]) [self appendRefill:tracks];
     [self saveSource];
     if ([got count] == [indices count]) [self fill];
+}
+
+// tracks of the source or of the radio: at the end of the queue, forgetting the oldest ones
+- (void)appendRefill:(NSArray *)tracks
+{
+    BOOL last = [self itemsAhead] <= 0;
+    int count = (int)[tracks count], *ids = malloc(count * sizeof *ids);
+    [_lock lock];
+    if (mp_queue_append(_q, count, ids)) [self storeTracks:tracks ids:ids];
+    while (mp_queue_pos(_q, _currentItem) > HISTORY) {
+        int old = mp_queue_at(_q, 0);
+        mp_queue_remove(_q, old);
+        [_tracks removeObjectForKey:[NSNumber numberWithInt:old]];
+    }
+    [_lock unlock];
+    free(ids);
+    [self queueChanged:last];
+    if (_starved) {
+        [_lock lock]; int next = mp_queue_next(_q, _currentItem, 1); [_lock unlock];
+        if (next >= 0) { _starved = NO; [self load:next at:0 play:YES]; }
+    }
+}
+
+#pragma mark - radio
+
+- (BOOL)radio { return _radio != nil; }
+
+- (NSString *)radioPath
+{
+    return [[[self queuePath] stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"radio.plist"];
+}
+
+- (void)saveRadio
+{
+    if (!_radio) return;
+    NSDictionary *d = [NSDictionary dictionaryWithObjectsAndKeys:[_radio state], @"radio",
+        [[MPConnection shared].record objectForKey:@"machine"] ?: @"", @"machine", nil];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    [data writeToFile:[self radioPath] atomically:YES];
+}
+
+- (void)restoreRadio
+{
+    NSData *data = [NSData dataWithContentsOfFile:[self radioPath]];
+    id d = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+    if (![MPStr(MPGet(d, @"machine")) isEqualToString:[[MPConnection shared].record objectForKey:@"machine"] ?: @""]) return;
+    _radio = [[MPRadio alloc] initWithState:MPGet(d, @"radio")];
+}
+
+- (NSArray *)queuedTracks
+{
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSNumber *item in [self queueItems]) {
+        NSDictionary *t = [self trackForItem:[item intValue]];
+        if (t) [a addObject:t];
+    }
+    return a;
+}
+
+// may the radio still add something after the queue? Repeat comes first.
+- (BOOL)radioExpected
+{
+    if (self.repeatMode != MP_REPEAT_OFF) return NO;
+    return _radio || (MPRadioContinues() && ![[NSUserDefaults standardUserDefaults] boolForKey:@"radioStopped"]);
+}
+
+// called like -fill, by the timer also with the screen locked
+- (void)fillRadio
+{
+    if (_filling || _currentItem < 0 || CFAbsoluteTimeGetCurrent() < _retryAt || ![self radioExpected]) return;
+    int ahead = [self itemsAhead];
+    if (ahead < 0) return;
+    if (!_radio) {                      // "continue with the radio": from the last track of the queue
+        if (ahead > 2 || !(_playing || _starved)) return;
+        NSDictionary *seed = [[self queuedTracks] lastObject];
+        if (!seed) return;
+        _radio = [[MPRadio alloc] initWithSeed:seed];
+        MPDiag(@"radio: the queue is about to end, continuing");
+    }
+    if (ahead >= RADIO_LOW) return;
+    _filling = YES;
+    int gen = _srcGen;
+    MPRadio *radio = _radio;
+    // the downloads only when the music is about to stop
+    [radio next:RADIO_FULL - ahead after:[self queuedTracks] downloads:ahead <= 1 done:^(NSArray *tracks, BOOL answered) {
+        if (gen != _srcGen || radio != _radio) return;
+        _filling = NO;
+        if (self.repeatMode != MP_REPEAT_OFF) return;
+        if ([tracks count]) {
+            [self appendRefill:tracks];
+            [self saveRadio];
+            return;
+        }
+        _retryAt = CFAbsoluteTimeGetCurrent() + (answered ? 60 : 10);
+        // no server and nothing downloaded: stop cleanly
+        if (_starved && ![MPConnection shared].server && ![[MPConnection shared] searching]) {
+            _starved = NO;
+            [self holdAwake:NO];
+        }
+    }];
+}
+
+- (void)startRadio:(NSDictionary *)item done:(void (^)(NSString *error))done
+{
+    MPRadio *radio = [[MPRadio alloc] initWithSeed:item];
+    if ([[item objectForKey:@"type"] isEqualToString:@"track"]) {
+        [_lock lock]; mp_queue_set_repeat(_q, MP_REPEAT_OFF); [_lock unlock];    // it would never go past the first track
+        NSDictionary *now = [self currentTrack];
+        if ([[now objectForKey:@"k"] isEqualToString:[item objectForKey:@"k"]]) {   // playing it: only what follows changes
+            [self dropSource];
+            [_lock lock];
+            mp_queue_set_shuffle(_q, 0, _currentItem);
+            for (int i; (i = mp_queue_at(_q, mp_queue_pos(_q, _currentItem) + 1)) >= 0; ) {
+                mp_queue_remove(_q, i);
+                [_tracks removeObjectForKey:[NSNumber numberWithInt:i]];
+            }
+            [_lock unlock];
+            _radio = radio;
+            [self queueChanged:YES];
+            [self resume];
+        } else {
+            [_lock lock]; mp_queue_set_shuffle(_q, 0, -1); [_lock unlock];
+            [self playTracks:[NSArray arrayWithObject:item] index:0];
+            _radio = radio;
+            [self queueChanged:NO];
+        }
+        [self saveRadio];
+        done(nil);
+        [self fill];
+        return;
+    }
+    int gen = ++_srcGen;                    // as in -playRandom: the queue changes only once there is something to play
+    _filling = NO;
+    mp_shuffle_recover(&_sh);
+    _retryAt = CFAbsoluteTimeGetCurrent() + 30;
+    [radio next:RADIO_FULL after:[NSArray array] downloads:YES done:^(NSArray *tracks, BOOL answered) {
+        if (gen != _srcGen) return;                    // something else was chosen meanwhile
+        _retryAt = 0;
+        if (![tracks count]) { done(L(answered ? @"empty" : @"err.network")); return; }
+        [self dropSource];
+        [_lock lock];
+        mp_queue_set_shuffle(_q, 0, -1);
+        mp_queue_set_repeat(_q, MP_REPEAT_OFF);
+        [_lock unlock];
+        [self replaceQueue:tracks index:0];
+        _radio = radio;
+        [self saveRadio];
+        [self queueChanged:NO];
+        done(nil);
+    }];
+}
+
+- (void)stopRadio
+{
+    if (!_radio) return;
+    _radio = nil;
+    _srcGen++;                          // what was asked for is dropped
+    _filling = NO;
+    if (_starved) { _starved = NO; [self holdAwake:NO]; }
+    [[NSFileManager defaultManager] removeItemAtPath:[self radioPath] error:NULL];
+    [[NSUserDefaults standardUserDefaults] setBool:YES forKey:@"radioStopped"];
+    [self queueChanged:NO];
+    [self publish];
 }
 
 - (void)playRandom:(NSString *)path endless:(BOOL)endless done:(void (^)(NSString *error))done
@@ -984,7 +1140,8 @@ static int MPFadeC(void *ctx, int from, int to)
             if ([self playedOut:_lastPos track:t]) [self scrobble:t];
             _pos = _lastPos = 0;
             MPDiag(@"queue finished. %@", [self statsText]);
-            if (![[MPSleep shared] playbackStopped] && _src) { _starved = YES; [self holdAwake:YES]; }      // wait for the next block
+            // wait for the next block of the list or of the radio
+            if (![[MPSleep shared] playbackStopped] && (_src || [self radioExpected])) { _starved = YES; [self holdAwake:YES]; }
         }
         [self publish];
         [self saveState];
@@ -1076,6 +1233,7 @@ static int MPFadeC(void *ctx, int from, int to)
         _currentItem = ids[valid ? index : 0];
         _pos = valid ? [[u objectForKey:@"queuePosition"] longLongValue] : 0;
         [self restoreSource];
+        if (!_src) [self restoreRadio];
     }
     free(nat); free(ids);
 }

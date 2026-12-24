@@ -24,7 +24,7 @@ Download provati sul 3GS: scaricamento e ascolto senza rete. Su un iPad 4 (iOS 6
 Sul 3GS la 0.5.0 è stata aperta con ascolto FLAC e senza crash; cronologia confermata con un server vero. Testi, statistiche
 e le altre schermate nuove sono state viste solo con il server dimostrativo.
 
-**Non ancora confermati su dispositivo:** il selettore d'uscita (0.5.1), testi da un server vero, statistiche su una libreria vera,
+**Non ancora confermati su dispositivo:** ascolto lungo con la radio e nuova pagina artista (0.6.0), equalizzatore NEON su armv7s, il selettore d'uscita (0.5.1), testi da un server vero, statistiche su una libreria vera,
 scorrimento della copertina, ricerca nei download, modifica delle playlist, indice alfabetico, generi e decenni,
 livellamento del volume, voti, timer di spegnimento, conversione MP3 nella forma attuale, uso su rete mobile dalla 0.4.0 in poi. Il messaggio mostrato premendo play mentre il server è ancora in ricerca è solo compilato.
 
@@ -98,3 +98,12 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 1. In riproduzione: il pulsante compare solo con un altro dispositivo disponibile (AirPlay o Bluetooth); scegli l'uscita.
 2. Spegni quel dispositivo durante l'ascolto: la musica va in pausa. Ripeti durante una telefonata: non deve ripartire da sola.
 3. Torna a «iPhone» dal menu; prova anche su iPad ruotato e con VoiceOver.
+
+### 0.6.0: equalizzatore, radio, pagina artista (tutte da fare)
+
+1. `make eqbench` sul 3GS: fatto, `SAME`; 10 bande da 8,5% a 2,2% di CPU. Da ripetere se cambia `src/mp_eq.c`.
+2. Equalizzatore acceso con 10 bande: stesso suono di prima; Diagnostica: "equaliser CPU" molto sotto il 9%.
+3. «Avvia radio» da brano, album, artista e genere: artisti alternati, nessuna ripetizione; un'ora a schermo bloccato.
+4. «Continua con la radio» alla fine di un album; con ripetizione o timer «fine brano» non deve proseguire.
+5. «Ferma radio»: la coda resta e non riparte. Chiudi e riapri: la radio riprende. Modalità aereo con e senza download.
+6. Pagina artista: con molti album, senza biografia, scorrendo durante il caricamento, senza rete, iPad ruotato.

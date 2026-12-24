@@ -313,3 +313,17 @@
 /* audio output */
 "ax.output" = "Uscita audio";
 "output.on" = "Su %@";
+
+/* radio */
+"radio.name" = "Radio";
+"radio.start" = "Avvia radio";
+"radio.stop" = "Ferma radio";
+"radio.on" = "Radio attiva";
+"radio.continue" = "Continua con la radio";
+
+/* artist page */
+"artist.popular" = "Più ascoltati";
+"artist.seeAll" = "Vedi tutti";
+"artist.about" = "Biografia";
+"artist.more" = "Continua";
+"artist.similar" = "Artisti simili";

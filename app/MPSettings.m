@@ -6,6 +6,7 @@
 #import "MPImages.h"
 #import "MPLanguage.h"
 #import "MPLevelling.h"
+#import "MPRadio.h"
 #import "MPEqualizer.h"
 #import "MPPlayback.h"
 #import "MPTheme.h"
@@ -462,7 +463,7 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 5; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 3 ? 3 : s == 1 ? 6 : s == 2 ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 3 ? 3 : s == 1 ? 7 : s == 2 ? 2 : 1; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s
 {
     NSString *const keys[] = { @"settings.server", @"settings.quality", @"settings.covers", @"settings.about", @"settings.account" };
@@ -508,6 +509,11 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
         cell = MPCell(tv, L(@"eq.title"), MPEqualizerSummary());
     } else if (ip.section == 1 && ip.row == 5) {
         cell = MPCell(tv, L(@"xfade.title"), MPCrossfadeName(MPCrossfadeSeconds()));
+    } else if (ip.section == 1 && ip.row == 6) {                        // a switch: checkmark when on
+        cell = MPCell(tv, L(@"radio.continue"), nil);
+        if (MPRadioContinues()) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        cell.accessibilityTraits = MPRadioContinues() ? UIAccessibilityTraitSelected : UIAccessibilityTraitNone;
+        return cell;
     } else if (ip.section == 1) {
         cell = MPCell(tv, L(ip.row ? @"settings.away" : @"settings.home"),
                       MPQualityName([d integerForKey:ip.row ? @"qualityAway" : @"qualityHome"]));
@@ -586,6 +592,9 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
         fade.note = L(@"xfade.note");
         fade.pick = ^(id v) { MPSetCrossfadeSeconds([v intValue]); };
         [self.navigationController pushViewController:fade animated:YES];
+    } else if (ip.section == 1 && ip.row == 6) {
+        MPSetRadioContinues(!MPRadioContinues());
+        [tv reloadData];
     } else if (ip.section == 1) {
         NSString *key = ip.row ? @"qualityAway" : @"qualityHome";
         NSMutableArray *names = [NSMutableArray array];

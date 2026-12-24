@@ -129,6 +129,25 @@ assert ask("GET", H)[0] == 403
 server.history = "owner"
 print("ok    history: order, pages, accounts, removed tracks, refused")
 
+# artist page: the four requests, for an artist with everything and for one with nothing
+artists = get("%s/all?type=8&sort=addedAt:desc" % S)["Metadata"]
+full, bare = artists[0], [a for a in artists if "summary" not in a][0]
+for a in artists:
+    k = a["ratingKey"]
+    meta = get("/library/metadata/%s" % k)["Metadata"][0]
+    top = get("%s/all?type=10&artist.id=%s&sort=viewCount:desc" % (S, k), 0, 6).get("Metadata", [])
+    counts = [t.get("viewCount", 0) for t in top]
+    assert {t["grandparentRatingKey"] for t in top} <= {k} and counts == sorted(counts, reverse=True)
+    similar = get("/library/metadata/%s/similar?count=10" % k, 0, 10).get("Metadata", [])
+    assert [x["title"] for x in similar] == [t["tag"] for t in meta.get("Similar", []) if t["tag"] != "Somebody Not Here"]
+    if a is bare:
+        assert not any(counts) and not similar and not {"Genre", "Country", "Similar"} & set(meta)
+    else:
+        assert meta["summary"] and similar and k not in keys({"Metadata": similar})
+assert max(len(a.get("summary", "")) for a in artists) > 10000
+assert ask("GET", "/library/metadata/%s/similar" % songs[0])[0] == 404
+print("ok    artist page: biography, most played, similar artists in the library, artist without data")
+
 # the screenshot tour (demo/MPDemo.m): its albums exist, the track it plays has timed lyrics, every picture can be drawn
 for key in ("92000004", "92000005", "92000010", "92000013"):
     assert get("/library/metadata/%s" % key)["Metadata"][0]["type"] == "album"
@@ -143,6 +162,38 @@ for thumb in pictures:
         assert r.read(4) == b"\x89PNG", thumb
 assert all("Song" not in r["title"] for r in get(H + "&accountID=1", 0, 30)["Metadata"])
 print("ok    screenshot tour: albums, lyrics, artwork, a tidy first screen of history")
+
+# the radio: tags and similar artists of an artist, their numbers, samples of the tracks that have them
+def radio(lib):
+    artist = get("%s/all?type=8&sort=titleSort" % S)["Metadata"][0]["ratingKey"]
+    info = get("/library/metadata/%s" % artist, 0, 1)["Metadata"][0]
+    assert get("/library/metadata/%s/allLeaves" % artist, 2, 20)["Metadata"]
+    random_page = get("%s/all?type=10&sort=random" % S, 30, 25)
+    assert len(random_page["Metadata"]) == 25 and random_page["totalSize"] == len(lib.tracks)
+    return info
+
+
+info = radio(server.library)
+found = 0
+for similar in info["Similar"]:
+    hits = get("%s/all?type=8&title=%s" % (S, quote(similar["tag"], safe="")), 0, 5).get("Metadata", [])
+    found += any(h["title"] == similar["tag"] for h in hits)
+assert found == len(info["Similar"]) - 1                        # one is not in the library
+for field in ("genre", "style", "mood"):
+    values = {v["title"]: v["key"] for v in get("%s/%s?type=9" % (S, field))["Directory"]}
+    for tag in info[field.capitalize()]:
+        path = "%s/all?type=10&album.%s=%s&sort=random" % (S, field, values[tag["tag"]])
+        assert get(path, 0, 25)["totalSize"] >= 7
+print("ok    radio: tags, similar artists, samples by style, mood and genre")
+
+rich, server.library = server.library, demo.Library(poor=True)
+info = radio(server.library)
+assert not any(k in info for k in ("Genre", "Style", "Mood", "Similar"))
+for field in ("genre", "style", "mood", "decade"):
+    assert not get("%s/%s?type=9" % (S, field))["Directory"]
+assert not any("year" in t for t in get("%s/all?type=10&sort=random" % S, 0, 50)["Metadata"])
+server.library = rich
+print("ok    radio: a library with poor metadata still gives random samples")
 
 server.shutdown()
 server.server_close()

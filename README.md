@@ -1,4 +1,4 @@
-# PLX6amp 0.5.1
+# PLX6amp 0.6.0
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -19,7 +19,7 @@ Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are 
 
 ## Status
 
-**0.5.1 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.6.0 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -27,7 +27,7 @@ Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
 - About 40 minutes of FLAC listening in the first session, mostly with the screen locked: automatic track changes, no
   interruptions, no errors, no crash.
 - RAM 15-16.5 MB (17.2 MB with equaliser and crossfade); FLAC decoding 5-9% CPU depending on the track; equaliser about
-  9% CPU.
+  9% CPU (2.2% with ten bands since 0.6.0, measured with `make eqbench`: same output bit for bit).
 - One crossfade, mixed in 245 ms, without interruptions.
 - TLS: 70-98 ms for the first handshake on the local network, about 35 ms when resumed. `ssltest` (the check program of the OpenSSL recipe) gave the same
   results as on the computer (148 certificates, 8 TLS 1.3 connections).
@@ -42,7 +42,10 @@ Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, 
 0.5.0 has been opened on the 3GS with FLAC playback and no crash; the history was checked against a real server. Lyrics,
 statistics and the other new screens have been seen on the 3GS with the demonstration server only.
 
-**Not confirmed on a device yet:** the audio output picker (0.5.1), lyrics from a real server (how it answers is
+0.6.0 has been opened briefly on the 3GS: the radio started from a real library and playback had no errors.
+
+**Not confirmed on a device yet:** long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
+armv7s, the audio output picker (0.5.1), lyrics from a real server (how it answers is
 partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
 levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, and use
@@ -75,6 +78,9 @@ on a mobile network since 0.4.0.
 - History of what was listened to, and statistics computed on the device; without access to the server's history, the most
   played tracks.
 - AirPlay and Bluetooth output from "Now playing".
+- Radio: endless playback of related tracks from a track, album, artist or genre, and optionally after the queue ends;
+  without the server it uses the downloads.
+- Artist pages with the most played tracks, biography and similar artists, from your server only.
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
@@ -161,7 +167,7 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 ## Known limits
 
 - No lyrics or radio; smart playlists are read-only.
-- Equaliser: fixed point in the audio callback, about 9% CPU measured on the 3GS (see Diagnostics).
+- Equaliser: fixed point in the audio callback, about 2.2% CPU with ten bands, measured on the 3GS (see Diagnostics).
 - Crossfade: the end of a track is mixed in the buffer once the start of the next one has been decoded. It needs at
   least 4 s still to play at that moment and, for very short tracks, lasts at most half of the track; otherwise the tracks
   follow each other as usual. A change to the queue less than about half a second before a fade no longer affects it.
@@ -174,6 +180,9 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
   (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
   reach the server with the time of the report.
 - Output latency is not compensated: on AirPlay and Bluetooth the position and timed lyrics run ahead of the sound.
+- Radio goes by the metadata of the library, not by the sound: with poor metadata it falls back to the same years, then to
+  the whole library. Offline it only knows artists and albums. "Add to queue" goes after the tracks already prepared.
+- Artist pages do not separate singles and compilations; "Most played" lists up to 100 tracks.
 - Lyrics: at most 512 KB and 5000 lines, UTF-8 only.
 - Statistics cover the last 10,000 plays on devices with 256 MB of memory, 50,000 on the others. Listening time is an
   estimate (plays times length). Plays made offline may be missing from the server's history.

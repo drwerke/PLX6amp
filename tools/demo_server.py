@@ -39,6 +39,17 @@ ARTISTS = [  # name, genre, albums (title, year)
     ("Mirabel Quince", "Soul", [("Honey Stairwell", 2013), ("Marigold Hours", 2018)]),
     ("Nimbus & the Slow Trains", "Alt Country", [("Platform Nine Lullabies", 2010), ("Dust on the Timetable", 2014)]),
 ]
+# what the radio goes by, one row per artist: styles, moods, similar artists (indices into ARTISTS)
+TASTE = [
+    (("Ethereal", "Hazy"), ("Dreamy", "Calm"), (3, 6)), (("Chamber Folk", "Acoustic"), ("Warm", "Calm"), (11, 9)),
+    (("Chillout", "Hazy"), ("Calm", "Warm"), (6, 7)), (("Ethereal", "Wall of Sound"), ("Dreamy", "Intense"), (0, 9)),
+    (("Cool", "Chamber"), ("Calm", "Nocturnal"), (5, 10)), (("Chamber", "Piano"), ("Calm", "Reflective"), (4, 6)),
+    (("Chillout", "Drone"), ("Calm", "Nocturnal"), (2, 5)), (("Electropop", "Hazy"), ("Bright", "Warm"), (8, 0)),
+    (("Electropop", "IDM"), ("Bright", "Intense"), (7, 2)), (("Wall of Sound", "Instrumental"), ("Intense", "Reflective"), (3, 1)),
+    (("Classic Soul", "Cool"), ("Warm", "Bright"), (4, 11)), (("Acoustic", "Roots"), ("Warm", "Reflective"), (1, 10)),
+]
+TAGS = ("Genre", "Style", "Mood")
+
 FIRST = ["Amber", "Borrowed", "Copper", "Distant", "Evening", "Feather", "Gentle", "Hidden", "Ivory", "Juniper", "Kindred",
          "Lantern", "Midnight", "Northern", "Orchid", "Paper", "Quiet", "Restless", "Silver", "Tangerine", "Umber", "Velvet",
          "Wandering", "Yellow", "Winter", "Salt", "Glass", "Harbour", "Cinder", "Meadow"]
@@ -49,9 +60,17 @@ SPECIAL = ["An Unreasonably Detailed Account of Everything the Sea Said on Tuesd
            "Somewhere Between the Last Train and the First Bird (Reprise)"]
 PLAYLISTS = ["Sunday Slow Start", "Late Desk Lamp", "Long Road, Windows Down", "Kitchen Dancing"]
 
+BIOGRAPHY = ("%s are an invented %s group, made up for the demonstration server. They met in a rehearsal room that "
+             "does not exist, recorded their first songs on a borrowed tape machine and have been touring imaginary "
+             "towns ever since.\n\nNothing in this text refers to real people or places.")
+OTHER_ALPHABETS = ("架空のバンドの紹介文です。Πρόκειται για ένα φανταστικό συγκρότημα. "
+                   "Это выдуманная группа. هذه فرقة خيالية.")
+COUNTRIES = ["Norland", "Isle of Vell", "Port Amaranth"]
+
 
 class Library:
-    def __init__(self):
+    def __init__(self, poor=False):
+        self.poor = poor
         rnd = random.Random(SEED)
         now = int(time.time())              # dates are relative to today so that "not played for 90 days" stays true
         self.artists, self.albums, self.tracks, self.playlists, self.by_key, self.thumbs = [], [], [], [], {}, {}
@@ -64,10 +83,13 @@ class Library:
         for ai, (name, genre, albums) in enumerate(ARTISTS):
             artist = self.add(self.artists, "artist", 91000001 + ai, name, genre, Genre=[{"tag": genre}])
             artist["addedAt"] = now - 86400 * (40 + ai)
+            styles, moods, similar = TASTE[ai]
+            taste = {"Style": [{"tag": s} for s in styles], "Mood": [{"tag": m} for m in moods]}
+            artist.update(taste, Similar=[{"tag": ARTISTS[i][0]} for i in similar] + [{"tag": "Somebody Not Here"}])
             for title, year in albums:
                 key = 92000001 + album_no
                 album = self.add(self.albums, "album", key, title, genre, parentTitle=name, parentRatingKey=artist["ratingKey"],
-                                 year=year, addedAt=now - 3600 * 29 * added[album_no] - 4000, Genre=[{"tag": genre}])
+                                 year=year, addedAt=now - 3600 * 29 * added[album_no] - 4000, Genre=[{"tag": genre}], **taste)
                 rank = heard[album_no]                       # 0..11 heard lately, 12..17 long ago, the rest never
                 plays = 0
                 if rank < 18:
@@ -129,8 +151,37 @@ class Library:
         self.next_playlist, self.next_entry = key + 1, 1
         for p in self.playlists:
             p["_ids"] = [self.entry() for _ in p["_items"]]     # playlistItemID of each position
+        self.describe_artists()
         self.genres = sorted({a["_genre"] for a in self.albums})
         self.history = self.invent_history(now)
+        if poor:                        # nothing to go by: no tags, no similar artists, no years
+            for d in self.artists + self.albums + self.tracks:
+                for k in TAGS + ("Similar", "year"):
+                    d.pop(k, None)
+
+    def describe_artists(self):
+        """Invented biographies and countries. The first biography is very long and has other
+        alphabets; the last artist has nothing at all and was never played."""
+        bare = self.artists[-1]
+        for i, a in enumerate(self.artists[:-1]):
+            a["summary"] = BIOGRAPHY % (a["title"], a["_genre"].lower())
+            if i == 0:
+                a["summary"] = "\n\n".join([a["summary"], OTHER_ALPHABETS] + [a["summary"]] * 60)
+            if i % 2 == 0:
+                a["Country"] = [{"tag": COUNTRIES[i // 2 % len(COUNTRIES)]}]
+        for k in TAGS + ("Similar",):
+            bare.pop(k, None)
+        for d in [bare] + [x for x in self.albums + self.tracks
+                           if bare["ratingKey"] in (x.get("parentRatingKey"), x.get("grandparentRatingKey"))]:
+            d.pop("viewCount", None)
+            d.pop("lastViewedAt", None)
+
+    def similar(self, key):
+        d = self.by_key.get(key)
+        if not d or d["type"] != "artist":
+            return None
+        names = [t["tag"] for t in d.get("Similar", [])]
+        return [a for n in names for a in self.artists if a["title"] == n]
 
     def invent_history(self, now):
         """Playback history, newest first: the owner (account 1) over fourteen months and one other user (account 42).
@@ -236,25 +287,35 @@ class Library:
 
     # -- filters and index ---------------------------------------------------------------------------------------
     def filtered(self, items, query):
-        """genre=<id> and decade=<year> for albums, album.genre and album.decade for tracks."""
+        """genre=, style=, mood=<id> and decade=<year> for albums, the same with "album." for tracks."""
         for name, value in query.items():
             field = name[6:] if name.startswith("album.") else name
-            if field not in ("genre", "decade") or not value.isdigit() or len(value) > 8:
+            if field not in ("genre", "style", "mood", "decade") or not value.isdigit() or len(value) > 8:
                 continue
             def album(d):
                 if name.startswith("album."):
                     return self.by_key[d["parentRatingKey"]] if d["type"] == "track" else {}
                 return d if d["type"] == "album" else {}
-            if field == "genre":
-                wanted = self.genres[int(value) - 1] if 0 < int(value) <= len(self.genres) else None
-                items = [d for d in items if album(d).get("_genre") == wanted]
+            if field != "decade":
+                names = self.tag_names(field)
+                wanted = {"tag": names[int(value) - 1]} if 0 < int(value) <= len(names) else None
+                items = [d for d in items if wanted in album(d).get(field.capitalize(), [])]
             else:
                 items = [d for d in items if album(d).get("year", -10) // 10 * 10 == int(value)]
         return items
 
-    def tag_values(self, field):
+    def tag_names(self, field):
+        if self.poor:
+            return []
         if field == "genre":
-            return [{"key": str(i + 1), "title": g} for i, g in enumerate(self.genres)]
+            return self.genres
+        return sorted({t["tag"] for a in self.albums for t in a[field.capitalize()]})
+
+    def tag_values(self, field):
+        if field != "decade":
+            return [{"key": str(i + 1), "title": g} for i, g in enumerate(self.tag_names(field))]
+        if self.poor:
+            return []
         return [{"key": str(y), "title": "%ds" % y} for y in sorted({a["year"] // 10 * 10 for a in self.albums})]
 
     def first_characters(self, kind):
@@ -1004,11 +1065,15 @@ class Handler(BaseHTTPRequestHandler):
             least = q.get("userRating>", "")                    # Favorites: "userRating>=8"
             if least.isdigit() and len(least) < 3:
                 items = [d for d in items if d.get("userRating", 0) >= int(least)]
+            if q.get("title"):                                  # "contains"
+                items = [d for d in items if q["title"].casefold() in d["title"].casefold()]
+            if q["type"] == "10" and "artist.id" in q:
+                items = [d for d in items if d["grandparentRatingKey"] == q["artist.id"]]
             return self.page(lib.filtered(items, q))
         if p[:3] == ["library", "sections", SECTION] and len(p) == 4:
             if p[3] in ("firstCharacters", "firstCharacter") and q.get("type") in ("8", "9", "10"):
                 return self.container(Directory=lib.first_characters(q["type"]))
-            if p[3] in ("genre", "decade"):
+            if p[3] in ("genre", "style", "mood", "decade"):
                 return self.container(Directory=lib.tag_values(p[3]))
         if p[:2] == ["library", "metadata"] and len(p) == 3:     # one key, or several separated by commas
             found = [lib.by_key[k] for k in p[2].split(",") if k in lib.by_key]
@@ -1019,6 +1084,9 @@ class Handler(BaseHTTPRequestHandler):
             if not kind:
                 return self.reply(404)
             return self.reply(200, lyrics_text(d, kind).encode(), "text/plain; charset=utf-8")
+        if p[:2] == ["library", "metadata"] and len(p) == 4 and p[3] == "similar":
+            items = lib.similar(p[2])
+            return self.reply(404) if items is None else self.page(items)
         if p[:2] == ["library", "metadata"] and len(p) == 4 and p[3] in ("children", "allLeaves"):
             items = lib.children(p[2], p[3] == "allLeaves")
             return self.reply(404) if items is None else self.page(items)
@@ -1103,9 +1171,9 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
 
-    def __init__(self, address, quiet=False, history="owner"):
+    def __init__(self, address, quiet=False, history="owner", poor=False):
         self.history = history
-        self.library, self.covers, self.audio, self.quiet = Library(), Covers(), Audio(), quiet
+        self.library, self.covers, self.audio, self.quiet = Library(poor), Covers(), Audio(), quiet
         super().__init__(address, Handler)
 
     def verify_request(self, request, client_address):
@@ -1124,9 +1192,10 @@ def main():
     ap.add_argument("--quiet", action="store_true", help="do not print one line per request")
     ap.add_argument("--history", choices=("owner", "shared", "denied"), default="owner",
                     help="what the playback history answers: every account, only one other user, or refused")
+    ap.add_argument("--poor", action="store_true", help="a library with poor metadata, to try the radio's fallbacks")
     args = ap.parse_args()
     try:
-        server = Server((args.host, args.port), args.quiet, args.history)
+        server = Server((args.host, args.port), args.quiet, args.history, args.poor)
     except OSError as e:
         sys.exit("cannot listen on port %d: %s" % (args.port, e.strerror))
     lib = server.library

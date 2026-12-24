@@ -9,6 +9,15 @@
 #else
 #include <time.h>
 #endif
+/* NEON: the two channels side by side. The C code below it gives the same bits and is used elsewhere.
+ * MP_EQ_NEON_EMU runs the NEON source on a computer (tests/neon_emu.h); MP_EQ_NO_NEON keeps the C code. */
+#if defined(MP_EQ_NEON_EMU)
+#include "neon_emu.h"
+#define EQ_NEON 1
+#elif (defined(__ARM_NEON__) || defined(__ARM_NEON)) && !defined(MP_EQ_NO_NEON)
+#include <arm_neon.h>
+#define EQ_NEON 1
+#endif
 
 #define ONE (1 << 28)
 #define SHIFT 12                        /* int16 -> Q27: 24 dB of headroom in the int32 */
@@ -126,6 +135,147 @@ void mp_eq_reset(mp_eq *e)
 
 /* ---- callback ---- */
 
+#ifdef EQ_NEON
+/* Same arithmetic as the C code, L and R in the two lanes: 64-bit sum (the order of the additions does not change it),
+ * truncation error kept, saturating shift back to 32 bit. b1 == a1 in these filters, but b1 * (x1 - y1) is not used:
+ * the difference of two full-scale Q27 values does not fit in 32 bit. */
+
+/* state and coefficients of one band, in registers */
+#define EQ_LOAD(N, band) \
+    const int b_##N = (band); \
+    const int32x2_t N##k0 = vld1_s32(&k->set.c[b_##N][0]);                 /* b0 b1 */ \
+    const int32x2_t N##k1 = vld1_s32(&k->set.c[b_##N][2]);                 /* b2 a1 */ \
+    const int32x2_t N##k2 = vdup_n_s32(k->set.c[b_##N][4]);                /* a2 */ \
+    int32x2_t N##x1 = pair(k->s[b_##N][0].x1, k->s[b_##N][1].x1), N##x2 = pair(k->s[b_##N][0].x2, k->s[b_##N][1].x2); \
+    int32x2_t N##y1 = pair(k->s[b_##N][0].y1, k->s[b_##N][1].y1), N##y2 = pair(k->s[b_##N][0].y2, k->s[b_##N][1].y2); \
+    int64x2_t N##err = vmovl_s32(pair((int32_t)k->s[b_##N][0].err, (int32_t)k->s[b_##N][1].err))  /* below 2^28 */
+
+#define EQ_SAVE1(N, f, v) (vst1_lane_s32(&k->s[b_##N][0].f, (v), 0), vst1_lane_s32(&k->s[b_##N][1].f, (v), 1))
+#define EQ_SAVE(N) do { \
+    int32x2_t e_ = vmovn_s64(N##err); \
+    EQ_SAVE1(N, x1, N##x1); EQ_SAVE1(N, x2, N##x2); EQ_SAVE1(N, y1, N##y1); EQ_SAVE1(N, y2, N##y2); \
+    k->s[b_##N][0].err = (uint32_t)vget_lane_s32(e_, 0); k->s[b_##N][1].err = (uint32_t)vget_lane_s32(e_, 1); \
+} while (0)
+
+/* one frame: x -> y. y1 is used last: the rest of the sum does not wait for the previous output */
+#define EQ_SUM(N, acc, x) \
+    int64x2_t acc = vmull_lane_s32((x), N##k0, 0); \
+    acc = vmlal_lane_s32(acc, N##x1, N##k0, 1); \
+    acc = vmlal_lane_s32(acc, N##x2, N##k1, 0); \
+    acc = vmlsl_lane_s32(acc, N##y2, N##k2, 0); \
+    acc = vmlsl_lane_s32(acc, N##y1, N##k1, 1)
+#define EQ_END(N, acc, x, y) \
+    acc = vaddq_s64(acc, N##err); \
+    N##err = vandq_s64(acc, mask); \
+    y = vqshrn_n_s64(acc, 28); \
+    N##x2 = N##x1; N##x1 = (x); N##y2 = N##y1; N##y1 = y
+
+static inline int32x2_t pair(int32_t l, int32_t r)
+{
+    return vset_lane_s32(r, vdup_n_s32(l), 1);
+}
+
+/* The loops take two frames a turn: the history then changes registers by itself, without copies. */
+#define ONE_FRAME(N, from, to) do {                      /* one band, in place */ \
+    const int32x2_t x_ = vld1_s32(from); \
+    int32x2_t y_; \
+    EQ_SUM(N, acc_, x_); \
+    EQ_END(N, acc_, x_, y_); \
+    vst1_s32((to), y_); \
+} while (0)
+
+static void band_one(mp_eq_bank *k, int band, int32_t *p, uint32_t frames)
+{
+    const int64x2_t mask = vdupq_n_s64(ONE - 1);
+    EQ_LOAD(a, band);
+    for (; frames >= 2; frames -= 2, p += 4) {
+        ONE_FRAME(a, p, p);
+        ONE_FRAME(a, p + 2, p + 2);
+    }
+    if (frames) ONE_FRAME(a, p, p);
+    EQ_SAVE(a);
+}
+
+/* one turn of the pair: the first band takes the frame at `from`, the second the one before it */
+#define TWO_FRAMES(from, to) do { \
+    const int32x2_t x_ = vld1_s32(from); \
+    int32x2_t ya_, yc_; \
+    EQ_SUM(a, acca_, x_); \
+    EQ_SUM(c, accc_, t); \
+    EQ_END(a, acca_, x_, ya_); \
+    EQ_END(c, accc_, t, yc_); \
+    vst1_s32((to), yc_); \
+    t = ya_; \
+} while (0)
+
+/* two bands of the cascade in one pass, the second one frame behind: neither waits for the other, which hides the
+ * latency of the multiplications. frames > 0 */
+static void band_two(mp_eq_bank *k, int first, int second, int32_t *p, uint32_t frames)
+{
+    const int64x2_t mask = vdupq_n_s64(ONE - 1);
+    EQ_LOAD(a, first);
+    EQ_LOAD(c, second);
+    int32x2_t t;                                    /* output of the first band, not yet through the second */
+    uint32_t left = frames - 1;
+    {
+        const int32x2_t x = vld1_s32(p);
+        EQ_SUM(a, acc, x);
+        EQ_END(a, acc, x, t);
+    }
+    for (; left >= 2; left -= 2, p += 4) {
+        TWO_FRAMES(p + 2, p);
+        TWO_FRAMES(p + 4, p + 2);
+    }
+    if (left) {
+        TWO_FRAMES(p + 2, p);
+        p += 2;
+    }
+    {
+        int32x2_t y;
+        EQ_SUM(c, acc, t);
+        EQ_END(c, acc, t, y);
+        vst1_s32(p, y);
+    }
+    EQ_SAVE(a);
+    EQ_SAVE(c);
+}
+
+/* one block through one bank: in (int16, stereo) -> out (Q27, stereo) */
+static void run_bank(mp_eq_bank *k, const int16_t *in, int32_t *out, uint32_t frames)
+{
+    uint32_t i;
+    int b, first = -1;
+    if (!k->set.on) {
+        for (i = 0; i < 2 * frames; i++) out[i] = (int32_t)in[i] * (1 << SHIFT);
+        return;
+    }
+    if (frames >= 4) {
+        const int32x2_t pre = vdup_n_s32(k->set.pre);
+        const uint32_t end = 2 * frames - 8;
+        /* 8 samples a turn (with 4, clang 11 copies them through the stack); the last turn may repeat some */
+        for (i = 0; ; i = i + 8 < end ? i + 8 : end) {
+            const int16x8_t v = vld1q_s16(in + i);
+            const int32x4_t l = vmovl_s16(vget_low_s16(v)), h = vmovl_s16(vget_high_s16(v));
+            vst1_s32(out + i, vshrn_n_s64(vmull_s32(vget_low_s32(l), pre), 28 - SHIFT));
+            vst1_s32(out + i + 2, vshrn_n_s64(vmull_s32(vget_high_s32(l), pre), 28 - SHIFT));
+            vst1_s32(out + i + 4, vshrn_n_s64(vmull_s32(vget_low_s32(h), pre), 28 - SHIFT));
+            vst1_s32(out + i + 6, vshrn_n_s64(vmull_s32(vget_high_s32(h), pre), 28 - SHIFT));
+            if (i == end) break;
+        }
+    } else
+        for (i = 0; i < 2 * frames; i++) out[i] = (int32_t)(((int64_t)in[i] * k->set.pre) >> (28 - SHIFT));
+    if (!frames) return;
+    for (b = 0; b < MP_EQ_BANDS; b++) {
+        if (!(k->set.bands & 1u << b)) continue;
+        if (first < 0) first = b;
+        else {
+            band_two(k, first, b, out, frames);
+            first = -1;
+        }
+    }
+    if (first >= 0) band_one(k, first, out, frames);
+}
+#else
 static inline int32_t sat32(int64_t v)
 {
     return v > INT32_MAX ? INT32_MAX : v < INT32_MIN ? INT32_MIN : (int32_t)v;
@@ -168,6 +318,7 @@ static void run_bank(mp_eq_bank *k, const int16_t *in, int32_t *out, uint32_t fr
         }
     }
 }
+#endif
 
 /* Q27 -> int16; a filtered signal above the knee is bent towards full scale instead of clipped */
 static inline int16_t output(int32_t q, int filtered)
@@ -175,6 +326,35 @@ static inline int16_t output(int32_t q, int filtered)
     int32_t v = (int32_t)(((int64_t)q + (1 << (SHIFT - 1))) >> SHIFT);
     return (int16_t)mp_gain_shape(v, filtered);
 }
+
+/* a block of filtered samples to int16 */
+#ifdef EQ_NEON
+#define RUN 64                          /* samples checked together against the knee */
+static void output_block(const int32_t *q, int16_t *s, uint32_t count)
+{
+    uint32_t i, j;
+    for (i = 0; i + RUN <= count; i += RUN) {
+        int32x4_t top = vdupq_n_s32(0);
+        int32x2_t m;
+        for (j = i; j < i + RUN; j += 8) {
+            /* the rounding shift does not overflow: it is exact, like the 64-bit sum of output() */
+            const int32x4_t v = vrshrq_n_s32(vld1q_s32(q + j), SHIFT), w = vrshrq_n_s32(vld1q_s32(q + j + 4), SHIFT);
+            top = vmaxq_s32(top, vmaxq_s32(vabsq_s32(v), vabsq_s32(w)));
+            vst1q_s16(s + j, vcombine_s16(vmovn_s32(v), vmovn_s32(w)));
+        }
+        m = vmax_s32(vget_low_s32(top), vget_high_s32(top));
+        if (vget_lane_s32(vpmax_s32(m, m), 0) > MP_GAIN_KNEE)    /* the limiter is needed: these again, one by one */
+            for (j = i; j < i + RUN; j++) s[j] = output(q[j], 1);
+    }
+    for (; i < count; i++) s[i] = output(q[i], 1);
+}
+#else
+static void output_block(const int32_t *q, int16_t *s, uint32_t count)
+{
+    uint32_t i;
+    for (i = 0; i < count; i++) s[i] = output(q[i], 1);
+}
+#endif
 
 void mp_eq_process(mp_eq *e, int16_t *s, uint32_t frames)
 {
@@ -211,7 +391,7 @@ void mp_eq_process(mp_eq *e, int16_t *s, uint32_t frames)
             }
             e->left -= n;
         } else if (to->set.on)
-            for (i = 0; i < 2 * n; i++) s[i] = output(a[i], 1);
+            output_block(a, s, 2 * n);
         s += 2 * n; frames -= n;
     }
     __atomic_store_n(&e->cost_ns, e->cost_ns + ns(ticks() - t0), __ATOMIC_RELAXED);

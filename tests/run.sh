@@ -40,3 +40,12 @@ ASAN_OPTIONS=quarantine_size_mb=4 python3 -B tests/mem.py "$OUT/mem_test" "$OUT/
 gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/find_test" \
     tests/t_find.c src/mp_find.c
 "$OUT/find_test"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/radio_test" \
+    tests/t_radio.c src/mp_radio.c
+"$OUT/radio_test"
+# the NEON equaliser (intrinsics emulated) against the C one, bit for bit
+F="-std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -Itests"
+gcc $F -DMP_EQ_NEON_EMU -c src/mp_eq.c -o "$OUT/eq_neon.o"
+gcc $F -c tests/eqbench_ref.c -o "$OUT/eq_ref.o"
+gcc $F -o "$OUT/eq_test" tests/eqbench.c "$OUT/eq_neon.o" "$OUT/eq_ref.o" -lm
+"$OUT/eq_test" cmp

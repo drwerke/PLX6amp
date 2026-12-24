@@ -27,7 +27,7 @@ SSLLIBS := $(SSL)/lib/libssl.a $(SSL)/lib/libcrypto.a
 ARCHS := armv7 armv7s
 # app name
 NAME := PLX6amp
-VERSION := 0.5.1
+VERSION := 0.6.0
 BUNDLE := org.example.plx6amp
 FLAGS = -target $(1)-apple-ios6.0 -arch $(1) -isysroot $(SDK) -miphoneos-version-min=6.0
 # Bug of clang 11 (the compiler of this toolchain) on armv7: its last instruction scheduler can swap a store and a load of
@@ -43,7 +43,7 @@ CSRC := $(wildcard src/*.c)
 MSRC := $(wildcard app/*.m)
 HDR := $(wildcard src/*.h app/*.h)
 
-.PHONY: all ipa check demo tools test clean ssltest
+.PHONY: all ipa check demo tools test clean ssltest eqbench
 all: ipa
 
 PLIST := app/Info.plist
@@ -113,3 +113,11 @@ clean:
 ssltest: $(SSLLIBS)
 	mkdir -p $(BUILD)
 	d="$$(tools/openssl_ios6.sh dir)" && $(B)clang $(call FLAGS,armv7) -std=gnu99 -O2 $(SAFE) $(WARN) $(INC) -Wl,-dead_strip -fuse-ld=$(abspath $(B)ld) -o $(BUILD)/ssltest "$$d/tools/ssltest.c" $(SSLLIBS) -framework CoreFoundation
+
+# command line comparison of the C and NEON equalisers on the phone (tests/eqbench.c): same output, time of each.
+# Not part of the app. Same compiler options as the app's sources.
+EQB := src/mp_eq.c tests/eqbench_ref.c tests/eqbench.c
+eqbench:
+	@mkdir -p $(BUILD)
+	$(B)clang $(call FLAGS,armv7) -std=gnu99 -O2 $(SAFE) $(WARN) -Isrc -Wl,-dead_strip -fuse-ld=$(abspath $(B)ld) -o $(BUILD)/eqbench $(EQB) -framework CoreFoundation
+	$(B)ldid -S $(BUILD)/eqbench

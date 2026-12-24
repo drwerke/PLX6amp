@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPBrowse.h"
+#import "MPArtist.h"
 #import "MPConnection.h"
 #import "MPDownloads.h"
 #import "MPDownloadsSearch.h"
@@ -10,6 +11,7 @@
 #import "MPLanguage.h"
 #import "MPPlayback.h"
 #import "MPPlaylists.h"
+#import "MPRadio.h"
 #import "MPRating.h"
 #import "MPRow.h"
 #import "MPTheme.h"
@@ -62,10 +64,13 @@ NSDictionary *MPItemFromMetadata(id m)
         NSString *year = MPStr(MPGet(m, @"year"));
         [d setObject:MPStr(MPGet(m, @"parentTitle")) forKey:@"a"];
         [d setObject:year forKey:@"year"];
+        [d setObject:MPStr(MPGet(m, @"originallyAvailableAt")) forKey:@"date"];
     } else if ([type isEqualToString:@"playlist"]) {
         [d setObject:MPStr(MPGet(m, @"leafCount")) forKey:@"count"];
         if ([MPStr(MPGet(m, @"smart")) intValue]) [d setObject:@"1" forKey:@"smart"];
     } else if (![type isEqualToString:@"artist"]) return nil;
+    int plays = [MPStr(MPGet(m, @"viewCount")) intValue];
+    if (plays > 0) [d setObject:[NSNumber numberWithInt:plays] forKey:@"plays"];
     return d;
 }
 
@@ -144,22 +149,12 @@ static void MPPlayFrom(NSArray *items, NSDictionary *chosen)
     [[MPPlayback shared] playTracks:tracks index:index];
 }
 
-// albums of an artist, with shuffle over all their tracks
-@interface MPArtistController : MPListController
-@property (nonatomic, copy) NSString *key;
-@end
-
 UIViewController *MPControllerFor(NSDictionary *d)
 {
     NSString *type = [d objectForKey:@"type"], *k = [d objectForKey:@"k"], *title = [d objectForKey:@"t"];
     if ([d objectForKey:@"sid"] && ![type isEqualToString:@"artist"])       // an album on the device
         return [[MPDownloadsController alloc] initWithCollection:d];
-    if ([type isEqualToString:@"artist"]) {
-        MPArtistController *c = [[MPArtistController alloc] initWithPath:[NSString stringWithFormat:@"/library/metadata/%@/children", k]
-                                                                   title:title];
-        c.key = k;
-        return c;
-    }
+    if ([type isEqualToString:@"artist"]) return [[MPArtistController alloc] initWithItem:d];
     BOOL album = [type isEqualToString:@"album"];
     BOOL editable = [type isEqualToString:@"playlist"] && ![d objectForKey:@"path"] && ![[d objectForKey:@"smart"] boolValue];
     MPAlbumController *c = [[editable ? [MPPlaylistController class] : [MPAlbumController class] alloc] initWithPath:album
@@ -209,8 +204,10 @@ UIViewController *MPControllerFor(NSDictionary *d)
 {
     if (self.tableView.editing) return;
     NSMutableString *marks = [NSMutableString string];
-    for (NSIndexPath *ip in [self.tableView indexPathsForVisibleRows])
-        [marks appendFormat:@"%@|", [[MPDownloads shared] markFor:[self itemAt:ip]] ?: @""];
+    for (NSIndexPath *ip in [self.tableView indexPathsForVisibleRows]) {
+        NSDictionary *d = [self itemAt:ip];            // some rows of the artist page are not items
+        [marks appendFormat:@"%@|", (d ? [[MPDownloads shared] markFor:d] : nil) ?: @""];
+    }
     if ([marks isEqualToString:_marks]) return;
     _marks = marks;
     [self.tableView reloadData];
@@ -312,6 +309,7 @@ UIViewController *MPControllerFor(NSDictionary *d)
     // the menu depends on the item: each button is named, its position means nothing
     NSString *type = [d objectForKey:@"type"];
     NSMutableArray *actions = [NSMutableArray arrayWithObjects:@"queue.playNow", @"queue.playNext", @"queue.add", nil];
+    if (![type isEqualToString:@"playlist"]) [actions addObject:@"radio.start"];
     if ([type isEqualToString:@"track"])
         [actions addObjectsFromArray:[NSArray arrayWithObjects:@"goto.album", @"goto.artist", @"rating.rate", nil]];
     if (![type isEqualToString:@"artist"])
@@ -353,6 +351,7 @@ UIViewController *MPControllerFor(NSDictionary *d)
     if (i == s.cancelButtonIndex || i < 0 || !d) return;
     if (i >= (NSInteger)[_sheetActions count]) return;
     NSString *what = [_sheetActions objectAtIndex:i];
+    if ([what isEqualToString:@"radio.start"]) { MPRadioStart(d); return; }
     if ([what isEqualToString:@"dl.download"]) { [[MPDownloads shared] download:d]; return; }
     if ([what isEqualToString:@"dl.remove"]) { [[MPDownloads shared] remove:d]; return; }
     if ([what isEqualToString:@"dl.update"]) { [[MPDownloads shared] download:d]; return; }
@@ -585,29 +584,6 @@ UIViewController *MPControllerFor(NSDictionary *d)
     if (![t count]) return;
     [[MPPlayback shared] playShuffled:t];
     [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
-}
-@end
-
-#pragma mark - artist
-
-@implementation MPArtistController
-- (void)viewDidLoad
-{
-    [super viewDidLoad];
-    CGFloat w = self.view.bounds.size.width;
-    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 56)];
-    h.backgroundColor = MPBackColor();
-    UIButton *b = MPBigButton(L(@"shuffle"), YES);
-    b.frame = CGRectMake(10, 9, w - 20, 38);
-    b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [b addTarget:self action:@selector(random:) forControlEvents:UIControlEventTouchUpInside];
-    [h addSubview:b];
-    self.tableView.tableHeaderView = h;
-}
-
-- (void)random:(UIButton *)b
-{
-    MPStartRandom([NSString stringWithFormat:@"/library/metadata/%@/allLeaves", _key], NO, b);
 }
 @end
 

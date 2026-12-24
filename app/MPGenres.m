@@ -4,11 +4,13 @@
 #import "MPConnection.h"
 #import "MPCore.h"
 #import "MPLanguage.h"
+#import "MPRadio.h"
 #import "MPTheme.h"
 
 // the albums of one genre or decade, with a button that plays their tracks in random order
 @interface MPTagController : MPIndexedController
 @property (nonatomic, copy) NSString *shufflePath;
+@property (nonatomic, strong) NSDictionary *radio;      // genres only: what the radio starts from
 @end
 
 @implementation MPTagController
@@ -24,8 +26,12 @@
     [b addTarget:self action:@selector(random:) forControlEvents:UIControlEventTouchUpInside];
     [h addSubview:b];
     self.tableView.tableHeaderView = h;
+    if (_radio)
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:L(@"radio.name")
+            style:UIBarButtonItemStyleBordered target:self action:@selector(startRadio)];
 }
 
+- (void)startRadio { MPRadioStart(_radio); }
 - (void)random:(UIButton *)b { MPStartRandom(_shufflePath, NO, b); }
 @end
 
@@ -130,6 +136,8 @@
         @"/library/sections/{s}/all?type=9&%@=%@&sort=titleSort", _field, value] title:[v objectAtIndex:1]];
     // tracks carry neither: the filter is on the album they belong to
     c.shufflePath = [NSString stringWithFormat:@"/library/sections/{s}/all?type=10&album.%@=%@&sort=addedAt", _field, value];
+    if ([_field isEqualToString:@"genre"])
+        c.radio = [NSDictionary dictionaryWithObjectsAndKeys:@"genre", @"type", value, @"k", [v objectAtIndex:1], @"t", nil];
     [self.navigationController pushViewController:c animated:YES];
 }
 @end

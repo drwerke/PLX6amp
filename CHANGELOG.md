@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.0 (2026-12-24, pre-release)
+
+On a device this version has only been opened briefly on an iPhone 3GS: the radio started from a real library, no crash.
+
+- Radio from a track, album, artist or genre: related tracks without end, chosen from genres, styles, moods, similar
+  artists, years and ratings. No Plex Pass needed. "Continue with radio" (off by default) goes on after the queue ends.
+- Artist page: photo, genres, country, Play, Shuffle and Radio, most played tracks, albums newest first, biography,
+  similar artists in the library.
+- Equaliser: NEON code, same output bit for bit with much less CPU. Measured on the 3GS with `make eqbench`: ten bands
+  from 8.5% to 2.2%, five from 4.7% to 1.4%.
+- Demonstration server: tags, similar artists, biographies, `--poor` for a library without metadata.
+
 ## 0.5.1 (2026-12-24, pre-release)
 
 - Audio output picker (AirPlay, Bluetooth) in "Now playing"; iOS shows it only when there is another output. Compiled only.
