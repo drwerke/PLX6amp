@@ -1,4 +1,4 @@
-# PLX6amp 0.6.3
+# PLX6amp 0.6.4
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -19,7 +19,7 @@ Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are 
 
 ## Status
 
-**0.6.3 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.6.4 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -42,10 +42,10 @@ Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, 
 0.5.0 has been opened on the 3GS with FLAC playback and no crash; the history was checked against a real server. Lyrics,
 statistics and the other new screens have been seen on the 3GS with the demonstration server only.
 
-0.6.0 to 0.6.3 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
+0.6.0 to 0.6.4 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
 next track was used, a real server converted to MP3 and AAC at 320 and 192 kbps, no errors or crashes. RAM 15-17 MB. Consecutive FLAC tracks play without a gap, converted AAC tracks with a very short one.
 
-**Not confirmed on a device yet:** the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
+**Not confirmed on a device yet:** going back to the local network during playback (0.6.4), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
 armv7s, the audio output picker (0.5.1), lyrics from a real server (how it answers is
 partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
@@ -54,8 +54,8 @@ on a mobile network since 0.4.0.
 
 ## Features
 
-- Sign-in with a code (plex.tv/link) or a local IP address; the server is remembered. At every network change it tries the
-  local, then the remote, then the relay connection, keeping the queue.
+- Sign-in with a code (plex.tv/link) or a local IP address; the server is remembered. At every network change it tries
+  the local, remote and relay addresses in parallel, preferring the local ones, and keeps the queue.
 - Home: rows of covers (recently added, recently played, most played, albums to rediscover, random albums, artists,
   playlists) and a button that shuffles the whole library. The last Home is kept on disk and shown at once.
 - Songs: every track of the library, sorted by title, artist, date added or play count; playback continues down the list.

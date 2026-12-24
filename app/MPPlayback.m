@@ -265,6 +265,7 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     mp_prep *_prep;                 // beginning of the next track; made with the engine
     CFAbsoluteTime _loadAt, _pausedAt;
     BOOL _soundLogged, _waitLogged;
+    BOOL _publishedSound;           // what the lock screen was last told: the clock runs
     uint32_t _loggedLate, _loggedSeeks;
 }
 
@@ -1176,18 +1177,44 @@ static int MPKeepPreparing(void *player)      // fetch thread
 
 #pragma mark - lock screen and server
 
+- (BOOL)sounding
+{
+    if (!_playing || !_loaded) return NO;
+    mp_status s = [self engineStatus];
+    return s.first_ms >= 0 && !s.buffering;
+}
+
+- (void)watchSoundSoon
+{
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(watchSound) object:nil];
+    [self performSelector:@selector(watchSound) withObject:nil afterDelay:0.2
+                  inModes:[NSArray arrayWithObject:NSRunLoopCommonModes]];
+}
+
+// publishes again when the sound starts, stops for an empty buffer or comes back; nothing otherwise
+- (void)watchSound
+{
+    if ([self sounding] != _publishedSound) [self publish];
+    else if (_playing && !_publishedSound) [self watchSoundSoon];
+}
+
 - (void)publish
 {
     NSDictionary *t = [self currentTrack];
-    if (!t) [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
-    else {
+    if (!t) {
+        [[MPNowPlayingInfoCenter defaultCenter] setNowPlayingInfo:nil];
+        _publishedSound = NO;
+    } else {
         NSMutableDictionary *d = [NSMutableDictionary dictionary];
         [d setObject:[t objectForKey:@"t"] forKey:MPMediaItemPropertyTitle];
         [d setObject:[t objectForKey:@"a"] forKey:MPMediaItemPropertyArtist];
         [d setObject:[t objectForKey:@"al"] forKey:MPMediaItemPropertyAlbumTitle];
         [d setObject:[NSNumber numberWithDouble:[[t objectForKey:@"dur"] doubleValue] / 1000] forKey:MPMediaItemPropertyPlaybackDuration];
         [d setObject:[NSNumber numberWithDouble:[self positionMs] / 1000.0] forKey:MPNowPlayingInfoPropertyElapsedPlaybackTime];
-        [d setObject:[NSNumber numberWithDouble:_playing ? 1 : 0] forKey:MPNowPlayingInfoPropertyPlaybackRate];
+        // the clock of the lock screen and of Bluetooth devices runs only while there is sound
+        _publishedSound = [self sounding];
+        [d setObject:[NSNumber numberWithDouble:_publishedSound ? 1 : 0] forKey:MPNowPlayingInfoPropertyPlaybackRate];
+        if (_playing && !_publishedSound) [self watchSoundSoon];
         NSString *thumb = [t objectForKey:@"thumb"];
         if (![thumb isEqualToString:_artThumb]) {
             _artThumb = [thumb copy];
@@ -1319,6 +1346,7 @@ static int MPKeepPreparing(void *player)      // fetch thread
         return;
     }
     if (!_playing) return;
+    [self watchSound];                          // an empty buffer is noticed here
     if (++_ticks % 10 == 0) { [self timeline:@"playing"]; [self saveState]; }
     if (_ticks % 30 == 0) MPDiag(@"state: %@", [self statsText]);
 }
@@ -1339,7 +1367,9 @@ static int MPKeepPreparing(void *player)      // fetch thread
     [_lock lock]; _server = srv; _sid = sid; [_lock unlock];
     if (_wantResume) {
         [self load:_currentItem at:_pos play:YES];
-    } else if (_loaded && ((moved && ![[MPDownloads shared] hasTrack:[self currentTrack]]) || [self engineStatus].net_lost)) {
+    // a better route found after the choice serves what comes next: the track being heard is not restarted
+    } else if (_loaded && ((moved && ![MPConnection shared].betterRoute && ![[MPDownloads shared] hasTrack:[self currentTrack]])
+                           || [self engineStatus].net_lost)) {
         MPDiag(@"connection changed: the track restarts from the point reached");
         if (_playing) [self load:_currentItem at:[self positionMs] play:YES];
         else { _pos = [self positionMs]; [self stopEngine]; _base = srv.base; }

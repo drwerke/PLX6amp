@@ -193,7 +193,7 @@ static id MPSend(NSString *label, NSString *method, NSString *url, NSString *hea
     if (info.tls && !info.reused && info.version[0])
         MPDiag(@"handshake %@: %d ms %s%s", label, info.handshake_ms, info.version, info.resumed ? " (session resumed)" : "");
     if (err != MP_OK) {
-        MPDiag(@"%@: error: %s %s", label, mp_err_text(err), info.detail);
+        if (err != MP_E_CANCEL) MPDiag(@"%@: error: %s %s", label, mp_err_text(err), info.detail);
         if (error) *error = MPErrorText(err);
         return nil;
     }

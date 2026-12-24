@@ -36,6 +36,7 @@ struct mp_http {
     char validator[96];            /* ETag or Last-Modified */
     char key[512];                 /* scheme|port|host|CA list: identity for reuse */
     int keep;                      /* the server allows the connection to be reused */
+    unsigned epoch;                /* flushes before it was made */
 };
 
 /* idle connections and TLS sessions: never touched by the audio callback */
@@ -46,6 +47,7 @@ static pthread_mutex_t pool_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { mp_http *h; long long since; } pool[POOL];
 static struct { char key[512]; SSL_SESSION *s; } sessions[SESSIONS];
 static int session_next, key_index = -1;
+static unsigned flushes;       /* under pool_mu */
 /* completed handshakes, for the diagnostics: [0] full, [1] resumed (under pool_mu) */
 static struct { unsigned n; long long total_ms; int max_ms; } shakes[2];
 
@@ -66,6 +68,7 @@ void mp_net_flush(void)
 {
     int i;
     pthread_mutex_lock(&pool_mu);
+    flushes++;
     for (i = 0; i < POOL; i++) if (pool[i].h) { destroy(pool[i].h); pool[i].h = NULL; }
     pthread_mutex_unlock(&pool_mu);
 }
@@ -93,6 +96,11 @@ static void pool_put(mp_http *h)
     int i, slot = 0;
     h->cancel = NULL;
     pthread_mutex_lock(&pool_mu);
+    if (h->epoch != flushes) {           /* made on the network left behind */
+        pthread_mutex_unlock(&pool_mu);
+        destroy(h);
+        return;
+    }
     for (i = 0; i < POOL; i++) {
         if (!pool[i].h) { slot = i; break; }
         if (pool[i].since < pool[slot].since) slot = i;
@@ -529,6 +537,9 @@ mp_http *mp_http_open(const mp_net_cfg *cfg, const char *method, const char *url
             if (!h) { info->err = MP_E_IO; break; }
             h->fd = -1;
             snprintf(h->key, sizeof h->key, "%s", key);
+            pthread_mutex_lock(&pool_mu);
+            h->epoch = flushes;
+            pthread_mutex_unlock(&pool_mu);
         }
         h->cancel = cancel;
         h->timeout_ms = cfg->timeout_ms > 0 ? cfg->timeout_ms : 20000;
@@ -537,9 +548,11 @@ mp_http *mp_http_open(const mp_net_cfg *cfg, const char *method, const char *url
         h->chunk_left = 0; h->length = h->remaining = -1;
         info->reused = reused;
         info->status = 0;
+        info->connected = reused;
         err = MP_OK;
         if (!reused) {
             err = tcp_connect(h, host, port, tls);
+            info->connected = err == MP_OK;
             if (err == MP_OK && tls) err = tls_start(h, host, cfg->ca_file, info);
         }
         if (err == MP_OK) err = raw_write(h, req, (size_t)n);

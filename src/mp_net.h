@@ -22,6 +22,7 @@ typedef struct {
     int tls;                  /* 1 if the request uses TLS */
     int handshake_ms;         /* duration of SSL_connect (0 if the connection was already open) */
     int reused;               /* 1 = persistent connection reused */
+    int connected;            /* 1 = a TCP connection was there (made now or reused) */
     int resumed;              /* 1 = TLS session resumed */
     char version[16];
     char cipher[64];
@@ -46,7 +47,7 @@ void mp_http_close(mp_http *h);
 /* for the diagnostics: name and version of the linked TLS library, and handshake times since the launch */
 const char *mp_net_tls_library(void);
 void mp_net_stats(char *out, size_t cap);
-/* closes the idle connections (network change) */
+/* closes the idle connections (network change); those in use now are closed instead of kept when they finish */
 void mp_net_flush(void);
 /* 1 = network error (worth retrying or reconnecting) */
 int mp_err_is_network(int err);

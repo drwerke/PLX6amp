@@ -270,7 +270,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     if (c.probing) srv = nil;
     BOOL moved = srv && _base && ![srv.base isEqualToString:_base];
     @synchronized (self) { _server = srv; _sid = sid; }
-    if (moved) mp_dl_set_server(_dl, NULL);             // the running request used the old address
+    if (moved && !c.betterRoute) mp_dl_set_server(_dl, NULL);     // the running request used the old address
     if (srv) _base = srv.base;
     mp_dl_set_server(_dl, srv && allowed ? [sid UTF8String] : NULL);
     if (srv && allowed) {

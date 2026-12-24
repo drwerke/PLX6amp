@@ -57,3 +57,15 @@ gcc $F -DMP_EQ_NEON_EMU -c src/mp_eq.c -o "$OUT/eq_neon.o"
 gcc $F -c tests/eqbench_ref.c -o "$OUT/eq_ref.o"
 gcc $F -o "$OUT/eq_test" tests/eqbench.c "$OUT/eq_neon.o" "$OUT/eq_ref.o" -lm
 "$OUT/eq_test" cmp
+# the choice of the connection: timing rules with scripted attempts, then real requests to fake servers
+gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
+    -Isrc -isystem "$HOSSL/include" -o "$OUT/race_test" tests/t_race.c src/mp_race.c src/mp_probe.c src/mp_net.c \
+    "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl
+"$OUT/race_test"
+python3 -B tests/race.py "$OUT/race_test" "$OUT/racetmp"
+if echo 'int main(void){return 0;}' | gcc -fsanitize=thread -x c - -o "$OUT/tsan_probe" 2>/dev/null && "$OUT/tsan_probe" 2>/dev/null; then
+    gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=thread -DRACE_NO_NET -Isrc -o "$OUT/race_tsan" \
+        tests/t_race.c src/mp_race.c -lpthread
+    TSAN_OPTIONS=halt_on_error=1 "$OUT/race_tsan" 40 >/dev/null
+    echo "connection choice: no data race (TSan, scripted part)"
+fi

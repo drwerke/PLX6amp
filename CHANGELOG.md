@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.4 (2026-12-24, pre-release)
+
+Tried on an iPhone 3GS away from home: connected 1.5 s after the search began (10 to 65 s with 0.6.3 before the remote
+address was even tried). Turning Wi-Fi off and on during playback and the lock screen position were checked too.
+
+- The addresses of the server are tried in parallel, local ones preferred, and the one that worked last goes first. A
+  server with many network cards made connecting away from home take up to a minute.
+- A network change cancels the running search at once. If a better route answers later it is used from the next track.
+- The position on the lock screen and on Bluetooth devices starts with the sound, not with the tap.
+- Diagnostics: one line for every search, with its time and the number of attempts.
+
 ## 0.6.3 (2026-12-24, pre-release)
 
 Tried on an iPhone 3GS on the local network: sound after 0.9-1.4 s in four seeks (0.8-6.4 s in four with 0.6.1).
