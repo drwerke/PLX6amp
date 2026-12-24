@@ -30,8 +30,10 @@ extern NSString *const MPDownloadsChanged;      // at most about once a second
 - (NSArray *)collectionsOfType:(NSString *)type;
 - (NSDictionary *)albumOf:(NSDictionary *)track;   // the downloaded album of a track, if any
 - (NSArray *)singles;
-- (NSArray *)tracksOf:(NSDictionary *)collection;
-- (NSArray *)playable:(NSArray *)tracks;        // only those whose file is there
+- (NSArray *)allTracks;                            // every track, complete or not, once each (any thread)
+- (NSArray *)tracksOf:(NSDictionary *)collection;  // or of an artist found by the search: {type: artist, fold}
++ (NSString *)foldedName:(NSString *)name;         // as compared by the search
+- (NSArray *)playable:(NSArray *)tracks;        // only the complete ones, from the state: the disk is not read
 - (BOOL)hasDownloads;
 - (unsigned)version;
 - (long long)usedBytes;

@@ -2,6 +2,8 @@
 // Copyright (C) 2026 PLX6amp contributors
 #import "MPDownloadsUI.h"
 #import "MPDownloads.h"
+#import "MPDownloadsSearch.h"
+#import "MPGoTo.h"
 #import "MPLanguage.h"
 #import "MPPlayback.h"
 #import "MPTheme.h"
@@ -13,11 +15,90 @@ static void MPShowPlaying(void)
     [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
 }
 
+#pragma mark - tap and menu
+
+void MPDownloadOpen(NSDictionary *item, NSArray *items, UIViewController *from)
+{
+    [from.view endEditing:YES];
+    if (![[item objectForKey:@"type"] isEqualToString:@"track"]) {
+        [from.navigationController pushViewController:[[MPDownloadsController alloc] initWithCollection:item] animated:YES];
+        return;
+    }
+    NSArray *ready = [[MPDownloads shared] playable:items];
+    NSUInteger at = [ready indexOfObjectIdenticalTo:item];
+    if (at == NSNotFound) return;                       // not on the device (any more)
+    [[MPPlayback shared] playTracks:ready index:(int)at];
+    MPShowPlaying();
+}
+
+@interface MPDownloadMenu : NSObject <UIActionSheetDelegate>
+@end
+
+@implementation MPDownloadMenu {
+@public
+    NSDictionary *_item;
+    NSArray *_actions;
+    void (^_removing)(void);
+}
+
+- (void)actionSheet:(UIActionSheet *)s clickedButtonAtIndex:(NSInteger)i
+{
+    if (i == s.cancelButtonIndex || i < 0 || i >= (NSInteger)[_actions count]) return;
+    NSDictionary *d = _item;
+    NSString *what = [_actions objectAtIndex:i];
+    MPDownloads *store = [MPDownloads shared];
+    if ([what isEqualToString:@"dl.remove"]) {
+        if (_removing) _removing();
+        [store remove:d];
+        return;
+    }
+    if ([what isEqualToString:@"goto.album"]) { MPGoTo(d, NO); return; }
+    BOOL track = [[d objectForKey:@"type"] isEqualToString:@"track"];
+    NSArray *t = [store playable:track ? [NSArray arrayWithObject:d] : [store tracksOf:d]];
+    if (![t count]) return;
+    MPPlayback *p = [MPPlayback shared];
+    if ([what isEqualToString:@"queue.playNext"]) [p playNext:t];
+    else if ([what isEqualToString:@"queue.add"]) [p addToQueue:t];
+    else if (!track || p.currentItem < 0) [p playTracks:t index:0];
+    else { [p playNext:t]; [p next]; [p resume]; }
+}
+@end
+
+void MPDownloadActions(NSDictionary *item, UIViewController *from, void (^removing)(void))
+{
+    static MPDownloadMenu *menu;                        // the sheet does not retain its delegate
+    if (!item) return;
+    [from.view endEditing:YES];
+    NSMutableArray *actions = [NSMutableArray arrayWithObjects:@"queue.playNow", @"queue.playNext", @"queue.add", nil];
+    NSString *type = [item objectForKey:@"type"];
+    if ([type isEqualToString:@"track"]) [actions addObject:@"goto.album"];
+    // an artist is only a way of looking at the tracks: nothing of its own to remove
+    if (![type isEqualToString:@"artist"]) [actions addObject:@"dl.remove"];
+    menu = [MPDownloadMenu new];
+    menu->_item = item;
+    menu->_actions = actions;
+    menu->_removing = [removing copy];
+    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[item objectForKey:@"t"] delegate:menu cancelButtonTitle:nil
+        destructiveButtonTitle:nil otherButtonTitles:nil];
+    for (NSString *a in actions) {
+        NSInteger i = [s addButtonWithTitle:L(a)];
+        if ([a isEqualToString:@"dl.remove"]) s.destructiveButtonIndex = i;
+    }
+    s.cancelButtonIndex = [s addButtonWithTitle:L(@"cancel")];
+    s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
+    [s showInView:from.view.window.rootViewController.view];
+}
+
 #pragma mark - pages
 
+#define SEARCH_HEIGHT 44
+
 @implementation MPDownloadsController {
-    NSDictionary *_collection, *_chosen;
+    NSDictionary *_collection;
     NSArray *_rows[3];
+    UISearchBar *_bar;                              // first page only
+    MPDownloadsSearch *_search;
+    UILabel *_none;
     UILabel *_status;
     UIButton *_pause;
     unsigned _version;
@@ -38,11 +119,12 @@ static void MPShowPlaying(void)
 {
     [super viewDidLoad];
     CGFloat w = self.view.bounds.size.width;
-    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, _collection ? 58 : 168)];
+    CGFloat top = _collection ? 0 : SEARCH_HEIGHT;
+    UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, _collection ? 58 : top + 168)];
     h.backgroundColor = MPBackColor();
     UIButton *play = MPBigButton(L(@"play"), YES), *shuffle = MPBigButton(L(@"shuffle"), NO);
-    play.frame = CGRectMake(10, 10, (w - 30) / 2, 38);
-    shuffle.frame = CGRectMake(20 + (w - 30) / 2, 10, (w - 30) / 2, 38);
+    play.frame = CGRectMake(10, top + 10, (w - 30) / 2, 38);
+    shuffle.frame = CGRectMake(20 + (w - 30) / 2, top + 10, (w - 30) / 2, 38);
     play.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleRightMargin;
     shuffle.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleLeftMargin;
     [play addTarget:self action:@selector(playAll) forControlEvents:UIControlEventTouchUpInside];
@@ -50,16 +132,28 @@ static void MPShowPlaying(void)
     [h addSubview:play];
     [h addSubview:shuffle];
     if (!_collection) {
-        _status = MPLabel(CGRectMake(10, 54, w - 20, 64), 13, NO, MPSubColor());
+        _status = MPLabel(CGRectMake(10, top + 54, w - 20, 64), 13, NO, MPSubColor());
         _status.numberOfLines = 4;
         _status.textAlignment = NSTextAlignmentCenter;
         _status.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [h addSubview:_status];
         _pause = MPBigButton(@"", NO);
-        _pause.frame = CGRectMake(10, 122, w - 20, 36);
+        _pause.frame = CGRectMake(10, top + 122, w - 20, 36);
         _pause.autoresizingMask = UIViewAutoresizingFlexibleWidth;
         [_pause addTarget:self action:@selector(pauseOrRetry) forControlEvents:UIControlEventTouchUpInside];
         [h addSubview:_pause];
+        _bar = [[UISearchBar alloc] initWithFrame:CGRectMake(0, 0, w, SEARCH_HEIGHT)];
+        _bar.delegate = self;
+        _bar.placeholder = L(@"dl.search");
+        _bar.autocorrectionType = UITextAutocorrectionTypeNo;
+        _bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        [h addSubview:_bar];
+        _none = MPLabel(CGRectMake(0, 0, w, 80), 14, NO, MPSubColor());
+        _none.textAlignment = NSTextAlignmentCenter;
+        _none.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+        _search = [MPDownloadsSearch new];
+        __weak MPDownloadsController *weak = self;
+        _search.changed = ^{ [weak found]; };
     }
     self.tableView.tableHeaderView = h;
     [self rebuild];
@@ -69,6 +163,38 @@ static void MPShowPlaying(void)
 {
     [super viewWillAppear:animated];
     [self downloadsChanged];
+}
+
+- (void)viewWillDisappear:(BOOL)animated { [super viewWillDisappear:animated]; [_bar resignFirstResponder]; }
+- (void)scrollViewWillBeginDragging:(UIScrollView *)s { [_bar resignFirstResponder]; }
+- (void)searchBarSearchButtonClicked:(UISearchBar *)b { [b resignFirstResponder]; }
+
+- (BOOL)searching
+{
+    return [[_bar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] length] > 0;
+}
+
+// while searching only the field stays above the results
+- (void)searchBar:(UISearchBar *)b textDidChange:(NSString *)text
+{
+    BOOL on = [self searching];
+    UIView *h = self.tableView.tableHeaderView;
+    CGRect f = h.frame;
+    f.size.height = on ? SEARCH_HEIGHT : SEARCH_HEIGHT + 168;
+    if (f.size.height != h.frame.size.height) {
+        for (UIView *v in h.subviews) if (v != _bar) v.hidden = on;
+        h.frame = f;
+        self.tableView.tableHeaderView = h;         // the same view: the field keeps the keyboard
+        self.tableView.tableFooterView = on ? _none : nil;
+    }
+    [_search search:on ? text : @""];
+}
+
+- (void)found
+{
+    if ([self searching]) _none.text = ![_search ready] ? L(@"loading") : [_search count] ? @"" : L(@"search.none");
+    self.tableView.editing = NO;                // a row being swiped may not be the same any more
+    [self.tableView reloadData];
 }
 
 - (void)rebuild
@@ -94,16 +220,18 @@ static void MPShowPlaying(void)
 - (void)downloadsChanged
 {
     if (self.tableView.editing) return;
+    if ([self searching]) [_search refresh];
     if (_version != [[MPDownloads shared] version]) [self rebuild];
     else { [self updateHeader]; [super downloadsChanged]; }
 }
 
 - (void)connectionReady {}
 
-- (NSArray *)itemsInSection:(NSInteger)s { return _rows[s]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 3; }
+- (NSArray *)itemsInSection:(NSInteger)s { return [self searching] ? [_search itemsInSection:s] : s < 3 ? _rows[s] : nil; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return [self searching] ? MPFoundSections : 3; }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s
 {
+    if ([self searching]) return [_search titleForSection:s];
     if (_collection || ![_rows[s] count]) return nil;
     return L(s == 0 ? @"menu.albums" : s == 1 ? @"menu.playlists" : @"tracks");
 }
@@ -115,16 +243,15 @@ static void MPShowPlaying(void)
     if (_collection) return [d playable:_rows[2]];
     NSMutableArray *out = [NSMutableArray array];
     NSMutableSet *seen = [NSMutableSet set];
-    NSMutableArray *lists = [NSMutableArray array];
-    for (int s = 0; s < 2; s++) for (NSDictionary *c in _rows[s]) [lists addObject:[d tracksOf:c]];
-    [lists addObject:_rows[2]];
-    for (NSArray *list in lists)
-        for (NSDictionary *t in list) {
-            NSString *k = [NSString stringWithFormat:@"%@/%@", [t objectForKey:@"sid"], [t objectForKey:@"k"]];
-            if ([seen containsObject:k] || ![d hasTrack:t]) continue;
-            [seen addObject:k];
-            [out addObject:t];
-        }
+    NSMutableArray *all = [NSMutableArray array];
+    for (int s = 0; s < 2; s++) for (NSDictionary *c in _rows[s]) [all addObjectsFromArray:[d tracksOf:c]];
+    [all addObjectsFromArray:_rows[2]];
+    for (NSDictionary *t in [d playable:all]) {
+        NSString *k = [NSString stringWithFormat:@"%@/%@", [t objectForKey:@"sid"], [t objectForKey:@"k"]];
+        if ([seen containsObject:k]) continue;
+        [seen addObject:k];
+        [out addObject:t];
+    }
     return out;
 }
 
@@ -153,56 +280,36 @@ static void MPShowPlaying(void)
     [self updateHeader];
 }
 
-- (void)open:(NSDictionary *)item in:(NSArray *)items
-{
-    if (![[item objectForKey:@"type"] isEqualToString:@"track"]) {
-        [self.navigationController pushViewController:[[MPDownloadsController alloc] initWithCollection:item] animated:YES];
-        return;
-    }
-    NSArray *ready = [[MPDownloads shared] playable:items];
-    NSUInteger at = [ready indexOfObjectIdenticalTo:item];
-    if (at == NSNotFound) return;                       // not on the device yet
-    [[MPPlayback shared] playTracks:ready index:(int)at];
-    MPShowPlaying();
-}
-
+- (void)open:(NSDictionary *)item in:(NSArray *)items { MPDownloadOpen(item, items, self); }
 - (void)showActions:(NSDictionary *)item
 {
-    if (!item) return;
-    _chosen = item;
-    UIActionSheet *s = [[UIActionSheet alloc] initWithTitle:[item objectForKey:@"t"] delegate:self cancelButtonTitle:L(@"cancel")
-        destructiveButtonTitle:L(@"dl.remove") otherButtonTitles:L(@"queue.playNow"), L(@"queue.playNext"), L(@"queue.add"), nil];
-    s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
-    [s showInView:self.view.window.rootViewController.view];
+    __weak MPDownloadsController *weak = self;
+    MPDownloadActions(item, self, ^{
+        MPDownloadsController *me = weak;
+        if (!me || ![me searching]) return;
+        [me->_search drop:item];
+        [me.tableView reloadData];
+    });
 }
 
-- (void)actionSheet:(UIActionSheet *)s clickedButtonAtIndex:(NSInteger)i
+- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip
 {
-    NSDictionary *d = _chosen;
-    _chosen = nil;
-    if (i == s.cancelButtonIndex || i < 0 || !d) return;
-    if (i == s.destructiveButtonIndex) { [[MPDownloads shared] remove:d]; return; }
-    BOOL track = [[d objectForKey:@"type"] isEqualToString:@"track"];
-    NSArray *t = [[MPDownloads shared] playable:track ? [NSArray arrayWithObject:d] : [[MPDownloads shared] tracksOf:d]];
-    if (![t count]) return;
-    MPPlayback *p = [MPPlayback shared];
-    NSInteger what = i - s.firstOtherButtonIndex;
-    if (what == 1) [p playNext:t];
-    else if (what == 2) [p addToQueue:t];
-    else if (!track || p.currentItem < 0) [p playTracks:t index:0];
-    else { [p playNext:t]; [p next]; [p resume]; }
+    return ![[[self itemAt:ip] objectForKey:@"type"] isEqualToString:@"artist"];
 }
-
-- (BOOL)tableView:(UITableView *)tv canEditRowAtIndexPath:(NSIndexPath *)ip { return YES; }
 
 - (void)tableView:(UITableView *)tv commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)ip
 {
-    if (style != UITableViewCellEditingStyleDelete || ip.row >= (NSInteger)[_rows[ip.section] count]) return;
-    NSDictionary *d = [_rows[ip.section] objectAtIndex:ip.row];
-    NSMutableArray *a = [_rows[ip.section] mutableCopy];
-    [a removeObjectAtIndex:ip.row];
-    _rows[ip.section] = a;
-    [tv deleteRowsAtIndexPaths:[NSArray arrayWithObject:ip] withRowAnimation:UITableViewRowAnimationAutomatic];
+    NSDictionary *d = [self itemAt:ip];
+    if (style != UITableViewCellEditingStyleDelete || !d) return;
+    if ([self searching]) {
+        [_search drop:d];
+        [tv reloadData];
+    } else {
+        NSMutableArray *a = [_rows[ip.section] mutableCopy];
+        [a removeObjectAtIndex:ip.row];
+        _rows[ip.section] = a;
+        [tv deleteRowsAtIndexPaths:[NSArray arrayWithObject:ip] withRowAnimation:UITableViewRowAnimationAutomatic];
+    }
     [[MPDownloads shared] remove:d];
 }
 @end

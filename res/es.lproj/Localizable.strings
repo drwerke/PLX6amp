@@ -263,3 +263,49 @@
 "xfade.title" = "Fundido entre canciones";
 "xfade.seconds" = "%ld segundos";
 "xfade.note" = "Funde cada canción con la siguiente. Nunca entre las canciones de un álbum escuchado en orden, que siguen sin pausas, ni al repetir una. Se omite si la red es demasiado lenta.";
+
+/* lyrics and cover swipe */
+"lyrics.loading" = "Cargando la letra…";
+"lyrics.none" = "Sin letra";
+"ax.lyrics" = "Letra";
+"ax.cover" = "Carátula";
+"ax.cover.hint" = "Desliza con tres dedos para cambiar de canción";
+
+/* history and statistics */
+"menu.history" = "Historial";
+"history.today" = "Hoy";
+"history.yesterday" = "Ayer";
+"history.gone" = "Ya no está en el servidor";
+"history.stats" = "Estadísticas";
+"history.week" = "7 días";
+"history.month" = "30 días";
+"history.year" = "12 meses";
+"history.all" = "Siempre";
+"history.time" = "Tiempo estimado: %ld h %ld min";
+"history.artistCount" = "Artistas: %ld";
+"history.albumCount" = "Álbumes: %ld";
+"history.topTracks" = "Canciones más escuchadas";
+"history.topArtists" = "Artistas más escuchados";
+"history.topAlbums" = "Álbumes más escuchados";
+"history.reading" = "Leyendo el historial… %ld escuchas";
+"history.lengths" = "Duración de las canciones… %ld de %ld";
+"history.tapCancel" = "Toca para cancelar";
+"history.cancelled" = "Cancelado. Toca para volver a empezar.";
+"history.updated" = "Actualizado: %@";
+"history.estimate" = "El tiempo es una estimación: cada escucha cuenta la duración completa de la canción.";
+"history.capped" = "Solo se cuentan las últimas %ld escuchas.";
+"history.partial" = "Demasiados elementos distintos: las clasificaciones son aproximadas.";
+"history.everyone" = "La app no sabe qué cuenta eres en este servidor: estas escuchas pueden incluir las de otras personas.";
+"history.ask" = "La app no sabe qué cuenta eres en este servidor, así que el historial puede incluir escuchas de otras personas.\nToca para mostrarlo de todos modos.";
+"history.denied" = "El servidor no da el historial a esta cuenta, así que no hay fechas ni periodos. El historial muestra las canciones más escuchadas según los contadores del servidor.";
+"history.plays.one" = "%ld escucha";
+"history.plays.other" = "%ld escuchas";
+"history.days.one" = "%ld día con música";
+"history.days.other" = "%ld días con música";
+"history.unknown.one" = "%ld escucha de una canción que ya no está en el servidor no cuenta en el tiempo.";
+"history.unknown.other" = "%ld escuchas de canciones que ya no están en el servidor no cuentan en el tiempo.";
+
+/* search in the downloads */
+"dl.search" = "Buscar en las descargas";
+"search.localOffline" = "Servidor no accesible: resultados de tus descargas";
+"search.localConnecting" = "Buscando el servidor: resultados de tus descargas";

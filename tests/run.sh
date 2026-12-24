@@ -2,13 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 PLX6amp contributors
 # Host tests with ASan/UBSan. They need OpenSSL built for this computer. Normally 3.5 LTS, built once with
-#   tools/openssl3/build_host.sh asan        then   tests/run.sh   (or make test)
+#   tools/openssl_ios6.sh host asan          then   tests/run.sh   (or make test)
 # Another folder with libssl.a, libcrypto.a and include/ (3.5, or 1.1.1w): HOSSL=/path tests/run.sh
 set -e
 cd "$(dirname "$0")/.."
-HOSSL=${HOSSL:-tools/openssl3/host/asan}
+HOSSL=${HOSSL:-toolchain/ossl3-build/host/asan}
 [ -f "$HOSSL/libssl.a" ] && [ -f "$HOSSL/libcrypto.a" ] || {
-    echo "no OpenSSL for this computer in $HOSSL: run tools/openssl3/build_host.sh asan, or set HOSSL" >&2; exit 1; }
+    echo "no OpenSSL for this computer in $HOSSL: run tools/openssl_ios6.sh host asan, or set HOSSL" >&2; exit 1; }
 OUT=${OUT:-build/host}
 mkdir -p "$OUT"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
@@ -24,6 +24,12 @@ python3 -B tests/dl.py "$OUT/dl_test" "$OUT/dltmp"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/index_test" \
     tests/t_index.c src/mp_index.c
 "$OUT/index_test"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/lrc_test" \
+    tests/t_lrc.c src/mp_lrc.c
+"$OUT/lrc_test"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/stats_test" \
+    tests/t_stats.c src/mp_stats.c
+"$OUT/stats_test"
 python3 -B tests/demo.py
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/mem_test" \
@@ -31,3 +37,6 @@ gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,und
     "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl -lm
 # a small quarantine: freed blocks held back by ASan are not memory the program keeps
 ASAN_OPTIONS=quarantine_size_mb=4 python3 -B tests/mem.py "$OUT/mem_test" "$OUT/memtmp"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/find_test" \
+    tests/t_find.c src/mp_find.c
+"$OUT/find_test"

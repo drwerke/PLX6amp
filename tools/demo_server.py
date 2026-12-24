@@ -130,6 +130,31 @@ class Library:
         for p in self.playlists:
             p["_ids"] = [self.entry() for _ in p["_items"]]     # playlistItemID of each position
         self.genres = sorted({a["_genre"] for a in self.albums})
+        self.history = self.invent_history(now)
+
+    def invent_history(self, now):
+        """Playback history, newest first: the owner (account 1) over fourteen months and one other user (account 42).
+        Some rows are of tracks no longer in the library, with a rating key nobody has or with none at all."""
+        rnd = random.Random(SEED + 1)
+        rows, at = [], now - 600
+        favourites = rnd.sample(self.tracks, 12)
+        for n in range(900):
+            track = rnd.choice(favourites if rnd.random() < 0.4 else self.tracks)
+            row = {k: track[k] for k in ("type", "title", "ratingKey", "key", "parentTitle", "grandparentTitle",
+                                         "parentRatingKey", "grandparentRatingKey", "thumb", "parentThumb", "index")}
+            album, artist = self.by_key[track["parentRatingKey"]], self.by_key[track["grandparentRatingKey"]]
+            row.update(historyKey="/status/sessions/history/%d" % (1000 - n), librarySectionID=SECTION, viewedAt=at,
+                       accountID=42 if n % 9 == 4 else 1, deviceID=1, grandparentThumb=artist["thumb"],
+                       parentKey="/library/metadata/%s" % album["ratingKey"],
+                       grandparentKey="/library/metadata/%s" % artist["ratingKey"])
+            if n % 37 == 5:                                  # removed, the key is still in the row
+                row.update(ratingKey="93999%03d" % n, key="/library/metadata/93999%03d" % n, title="Removed Song %d" % n)
+            elif n % 53 == 7:                                # removed, and the row has no key
+                del row["ratingKey"], row["key"]
+                row["title"] = "Forgotten Song"
+            rows.append(row)
+            at -= rnd.choice((200, 240, 300, 3600 * 5, 86400)) if n > 20 else 1500
+        return rows
 
     # -- playlists: every method returns an HTTP status ----------------------------------------------------------
     def entry(self):
@@ -301,6 +326,46 @@ def sort_value(d, name):
 
 def public(d):
     return {k: v for k, v in d.items() if not k.startswith("_")}
+
+
+# ------------------------------------------------------------------------------------------------------------ lyrics
+
+VERSES = ["Paper lanterns on the water", "I kept the window open for the rain", "", "Somewhere a radio is counting down",
+          "We drew the coastline from memory and got it wrong, then walked it anyway until the morning",
+          "Half a tune, a borrowed coat", "", "Slow boats, slower goodbyes", "Say the name of every street",
+          "And leave the porch light on"]
+
+
+def lyrics_format(track):
+    """A third of the tracks have timed lyrics (one of them as XML), a third plain text, the others none."""
+    i = track["index"]
+    return "xml" if i == 4 else ("lrc", "txt", None)[(i - 1) % 3]
+
+
+def lyrics_text(track, kind):
+    step = max(400, track["duration"] // (len(VERSES) * 2 + 2))
+    lines = [(step * (n + 1), v) for n, v in enumerate(VERSES * 2)]
+    if kind == "txt":
+        return "\r\n".join(VERSES) + "\r\n"
+    if kind == "lrc":
+        return "[ti:%s]\n" % track["title"] + "".join(
+            "[%02d:%02d.%02d]%s\n" % (ms // 60000, ms // 1000 % 60, ms // 10 % 100, v) for ms, v in lines)
+    return ('<?xml version="1.0" encoding="UTF-8"?>\n<MediaContainer size="1"><Lyrics timed="1">' + "".join(
+        '<Line startOffset="%d"><Span text="%s" startOffset="%d"/></Line>' % (ms, v, ms) for ms, v in lines)
+        + "</Lyrics></MediaContainer>")
+
+
+def with_lyrics(track):
+    """The answer about one track also lists its streams, the lyrics among them (streamType 4)."""
+    kind = lyrics_format(track)
+    if not kind:
+        return track
+    media = dict(track["Media"][0])
+    streams = [{"streamType": 2, "codec": "flac"},
+               {"streamType": 4, "key": "/library/streams/%s" % track["ratingKey"], "format": kind,
+                "codec": kind, "timed": kind != "txt"}]
+    media["Part"] = [dict(media["Part"][0], Stream=streams)]
+    return dict(track, Media=[media])
 
 
 # ------------------------------------------------------------------------------------------------------------ covers
@@ -931,6 +996,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def get(self, path, p):
         lib, q = self.server.library, self.query
+        if path == "/status/sessions/history/all":
+            return self.history()
         if path == "/identity":
             return self.container(size=0, machineIdentifier=MACHINE, version="demo")
         if path == "/library/sections":
@@ -946,8 +1013,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.container(Directory=lib.first_characters(q["type"]))
             if p[3] in ("genre", "decade"):
                 return self.container(Directory=lib.tag_values(p[3]))
-        if p[:2] == ["library", "metadata"] and len(p) == 3 and p[2] in lib.by_key:
-            return self.page([lib.by_key[p[2]]])
+        if p[:2] == ["library", "metadata"] and len(p) == 3:     # one key, or several separated by commas
+            found = [lib.by_key[k] for k in p[2].split(",") if k in lib.by_key]
+            return self.page([with_lyrics(d) if d["type"] == "track" else d for d in found]) if found else self.reply(404)
+        if p[:2] == ["library", "streams"] and len(p) == 3:
+            d = lib.by_key.get(p[2])
+            kind = lyrics_format(d) if d and d["type"] == "track" else None
+            if not kind:
+                return self.reply(404)
+            return self.reply(200, lyrics_text(d, kind).encode(), "text/plain; charset=utf-8")
         if p[:2] == ["library", "metadata"] and len(p) == 4 and p[3] in ("children", "allLeaves"):
             items = lib.children(p[2], p[3] == "allLeaves")
             return self.reply(404) if items is None else self.page(items)
@@ -977,6 +1051,21 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/music/:/transcode/"):
             return self.reply(501)
         self.reply(404)
+
+    def history(self):
+        """--history: "owner" sees every account and may filter, "shared" is only given account 42, "denied" nothing."""
+        mode, q = self.server.history, self.query
+        if mode == "denied":
+            return self.reply(403)
+        rows = self.server.library.history
+        wanted = "42" if mode == "shared" else q.get("accountID")
+        if wanted:
+            rows = [r for r in rows if str(r["accountID"]) == wanted]
+        if q.get("librarySectionID") not in (None, SECTION):
+            rows = []
+        if q.get("sort") == "viewedAt":
+            rows = rows[::-1]
+        return self.page(rows)
 
     def search(self, text, limit):
         lib = self.server.library
@@ -1017,7 +1106,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
 
-    def __init__(self, address, quiet=False):
+    def __init__(self, address, quiet=False, history="owner"):
+        self.history = history
         self.library, self.covers, self.audio, self.quiet = Library(), Covers(), Audio(), quiet
         super().__init__(address, Handler)
 
@@ -1035,9 +1125,11 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="address to listen on (0.0.0.0 for the local network)")
     ap.add_argument("--port", type=int, default=32480)
     ap.add_argument("--quiet", action="store_true", help="do not print one line per request")
+    ap.add_argument("--history", choices=("owner", "shared", "denied"), default="owner",
+                    help="what the playback history answers: every account, only one other user, or refused")
     args = ap.parse_args()
     try:
-        server = Server((args.host, args.port), args.quiet)
+        server = Server((args.host, args.port), args.quiet, args.history)
     except OSError as e:
         sys.exit("cannot listen on port %d: %s" % (args.port, e.strerror))
     lib = server.library

@@ -4,12 +4,12 @@
 #   make ipa    -> build/$(NAME).ipa (OpenSSL 3.5 LTS); make OSSL=1.1.1 ipa -> build/ssl111/$(NAME).ipa
 #   make check  -> strings, architectures, minos, symbols, signature, Info.plist, personal data
 #   make tools  -> build/lginstall (for tools/phone_install.sh)
-#   make test   -> host tests; run tools/openssl3/build_host.sh asan once (or set HOSSL=/path/to/OpenSSL built for this computer)
+#   make test   -> host tests; run tools/openssl_ios6.sh host asan once (or set HOSSL=/path/to/OpenSSL built for this computer)
 # TC: folder with the Theos toolchain (linux/iphone), iPhoneOS9.3.sdk and openssl/ (see tools/setup_toolchain.sh and README).
 TC ?= ../legacygram/toolchain
 B := $(TC)/linux/iphone/bin/
 SDK ?= $(TC)/iPhoneOS9.3.sdk
-# TLS library: OSSL=3 (default, OpenSSL 3.5 LTS, tools/openssl3/build.sh) or OSSL=1.1.1 (end of life); SSL= overrides the
+# TLS library: OSSL=3 (default, OpenSSL 3.5 LTS, built by tools/setup_toolchain.sh) or OSSL=1.1.1 (end of life); SSL= overrides the
 # folder. The two variants have separate object folders: their headers are not compatible. BUILD: objects, OUT: the ipa.
 OSSL ?= 3
 ifeq ($(OSSL),3)
@@ -27,10 +27,12 @@ SSLLIBS := $(SSL)/lib/libssl.a $(SSL)/lib/libcrypto.a
 ARCHS := armv7 armv7s
 # app name
 NAME := PLX6amp
-VERSION := 0.4.0
+VERSION := 0.5.0
 BUNDLE := org.example.plx6amp
 FLAGS = -target $(1)-apple-ios6.0 -arch $(1) -isysroot $(SDK) -miphoneos-version-min=6.0
-# clang 11 bug on armv7: its last scheduler can swap a store and a load of the same address (see tools/openssl3/90-ios6.conf)
+# Bug of clang 11 (the compiler of this toolchain) on armv7: its last instruction scheduler can swap a store and a load of
+# the same address, so the program reads a stale value or crashes. These options turn off that pass and the alias analysis
+# it relies on. Keep them for every file compiled with this clang; the OpenSSL recipe (openssl-ios6) uses the same two.
 SAFE := -mllvm -enable-aa-sched-mi=false -mllvm -post-RA-scheduler=false
 WARN := -Wall -Wextra -Wno-unused-parameter -Werror=unguarded-availability -Werror=implicit-function-declaration
 INC := -Isrc -isystem third_party/dr_flac -isystem $(SSL)/include
@@ -97,6 +99,7 @@ clean:
 	rm -rf build
 
 # command line check of the TLS library, to run on the phone and on this computer: the "same" lines must be identical
+# (its source comes with the OpenSSL recipe, see tools/openssl_ios6.sh)
 ssltest: $(SSLLIBS)
 	mkdir -p $(BUILD)
-	$(B)clang $(call FLAGS,armv7) -std=gnu99 -O2 $(SAFE) $(WARN) $(INC) -Wl,-dead_strip -fuse-ld=$(abspath $(B)ld) -o $(BUILD)/ssltest tools/ssltest.c $(SSLLIBS) -framework CoreFoundation
+	d="$$(tools/openssl_ios6.sh dir)" && $(B)clang $(call FLAGS,armv7) -std=gnu99 -O2 $(SAFE) $(WARN) $(INC) -Wl,-dead_strip -fuse-ld=$(abspath $(B)ld) -o $(BUILD)/ssltest "$$d/tools/ssltest.c" $(SSLLIBS) -framework CoreFoundation

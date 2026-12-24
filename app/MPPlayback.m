@@ -226,7 +226,8 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     // a downloaded file is used whenever there is one, with or without a server
     if (!attempt && [[MPDownloads shared] resolveLocal:t start:startMs into:out canFallBack:srv != nil]) return 1;
     [[MPDownloads shared] hold:YES];     // the stream and its tags come before any download
-    if (!srv) return -2;
+    // without one, a downloaded track whose file is gone is passed over; another track waits for the server
+    if (!srv) return [t objectForKey:@"sid"] ? -1 : -2;
     if ([t objectForKey:@"sid"] && ![[t objectForKey:@"sid"] isEqualToString:sid]) return -1;    // another server's
     return MPResolveTrack(t, srv, MPQualityFor(srv), attempt, startMs, _session, out, cancel);
 }
@@ -337,6 +338,15 @@ static int MPFadeC(void *ctx, int from, int to)
 
 - (NSDictionary *)currentTrack { return _currentItem < 0 ? nil : [self trackForItem:_currentItem]; }
 
+- (NSDictionary *)neighbourTrack:(int)dir
+{
+    if (_currentItem < 0 || (dir < 0 && [self positionMs] > 3000)) return nil;      // as in -previous
+    [_lock lock];
+    int n = dir > 0 ? mp_queue_next(_q, _currentItem, 1) : mp_queue_prev(_q, _currentItem);
+    [_lock unlock];
+    return n < 0 ? nil : [self trackForItem:n];
+}
+
 - (mp_status)engineStatus
 {
     mp_status s;
@@ -446,7 +456,7 @@ static int MPFadeC(void *ctx, int from, int to)
     _base = srv.base;
     if (!play || item < 0) {
         _playing = NO;
-    } else if (!srv && ![[MPDownloads shared] hasTrack:[self trackForItem:item]]) {   // it will start as soon as connected
+    } else if (!srv && ![[self trackForItem:item] objectForKey:@"sid"] && ![[MPDownloads shared] hasTrack:[self trackForItem:item]]) {   // it will start as soon as connected
         _playing = NO;
         _wantResume = YES;
         if ([[MPConnection shared] searching]) {    // not a failure yet: read before reconnect

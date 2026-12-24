@@ -38,6 +38,8 @@ extern NSString *const MPQueueChanged;
 - (NSArray *)queueItems;                                  // ids in play order
 - (NSDictionary *)trackForItem:(int)item;
 - (NSDictionary *)currentTrack;
+// the other track that next (dir 1) or previous (-1) would start now; nil at the end, or if previous would only rewind
+- (NSDictionary *)neighbourTrack:(int)dir;
 - (void)jumpTo:(int)item;
 - (void)removeItem:(int)item;
 - (void)moveFrom:(int)from to:(int)to;

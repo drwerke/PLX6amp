@@ -191,6 +191,14 @@ static void basics(void)
     check("original downloaded, final name only when complete",
           wait_state(d, "1", MP_DL_DONE, 5000) && done_file(d, "1") && size_of(in_dir("t.srv1.1.part")) < 0
           && info(d, "1").percent == 100 && mp_dl_usage(d) == BODY_N);
+    {   /* lists are built from the state alone; the disk is looked at when a file is about to be played */
+        char moved[1100];
+        snprintf(moved, sizeof moved, "%s", in_dir("moved"));
+        rename(in_dir("t.srv1.1.flac"), moved);
+        check("state known without the disk, the path only with the file",
+              info(d, "1").state == MP_DL_DONE && !mp_dl_path(d, "srv1", "1", p, sizeof p, ext));
+        rename(moved, in_dir("t.srv1.1.flac"));
+    }
     mp_dl_add(d, &b);
     check("dropped original resumed with Range", wait_state(d, "2", MP_DL_DONE, 8000) && done_file(d, "2"));
     mp_dl_add(d, &c);

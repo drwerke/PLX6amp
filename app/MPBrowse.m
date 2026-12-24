@@ -3,6 +3,7 @@
 #import "MPBrowse.h"
 #import "MPConnection.h"
 #import "MPDownloads.h"
+#import "MPDownloadsSearch.h"
 #import "MPDownloadsUI.h"
 #import "MPGoTo.h"
 #import "MPImages.h"
@@ -681,8 +682,10 @@ static NSString *MPSongsPath(NSInteger sort)
 @implementation MPSearchController {
     NSArray *_sections[3];
     UISearchBar *_bar;
-    UILabel *_footer;
+    UILabel *_footer, *_notice;
     int _generation;
+    BOOL _local;                                // showing what is in the downloads: the server cannot be reached
+    MPDownloadsSearch *_downloads;
 }
 
 - (id)init
@@ -701,7 +704,19 @@ static NSString *MPSongsPath(NSInteger sort)
     _bar.delegate = self;
     _bar.placeholder = L(@"search.placeholder");
     _bar.autocorrectionType = UITextAutocorrectionTypeNo;
-    self.tableView.tableHeaderView = _bar;
+    _bar.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    UIView *h = [[UIView alloc] initWithFrame:_bar.frame];
+    _notice = MPLabel(CGRectMake(10, 46, self.view.bounds.size.width - 20, 34), 13, NO, MPAccentColor());
+    _notice.numberOfLines = 2;
+    _notice.textAlignment = NSTextAlignmentCenter;
+    _notice.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    _notice.hidden = YES;
+    [h addSubview:_bar];
+    [h addSubview:_notice];
+    self.tableView.tableHeaderView = h;
+    _downloads = [MPDownloadsSearch new];
+    __weak MPSearchController *weak = self;
+    _downloads.changed = ^{ [weak localResults]; };
     _footer = MPLabel(CGRectMake(0, 0, self.view.bounds.size.width, 80), 14, NO, MPSubColor());
     _footer.numberOfLines = 0;
     _footer.textAlignment = NSTextAlignmentCenter;
@@ -716,7 +731,53 @@ static NSString *MPSongsPath(NSInteger sort)
 {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(search) object:nil];
     _generation++;
+    // the downloads answer at once; the server is asked when the typing pauses
+    if ([self offline]) { [self search]; return; }
+    if (_local) [_downloads search:text];
     [self performSelector:@selector(search) withObject:nil afterDelay:0.5];
+}
+
+- (BOOL)offline { return ![MPConnection shared].server || ![[MPDownloads shared] networkReachable]; }
+
+- (void)setLocal:(BOOL)local
+{
+    _local = local;
+    _notice.text = !local ? @"" : L([MPConnection shared].probing ? @"search.localConnecting" : @"search.localOffline");
+    UIView *h = self.tableView.tableHeaderView;
+    CGRect f = h.frame;
+    f.size.height = local ? 82 : 44;
+    if (f.size.height == h.frame.size.height) return;
+    _notice.hidden = !local;
+    h.frame = f;
+    self.tableView.tableHeaderView = h;         // the same view: the field keeps the keyboard
+}
+
+- (void)searchDownloads:(NSString *)q
+{
+    for (int i = 0; i < 3; i++) _sections[i] = [NSArray array];
+    [self setLocal:YES];
+    [_downloads search:q];
+}
+
+- (void)localResults
+{
+    if (!_local) return;
+    _footer.text = ![_downloads ready] ? L(@"loading") : [_downloads count] ? @"" : L(@"search.none");
+    [self.tableView reloadData];
+}
+
+// the server went away or came back: what is typed is searched again where it can be
+- (void)connectionChanged
+{
+    MPConnection *c = [MPConnection shared];
+    if (_local) [self setLocal:YES];
+    if ([_bar.text length] && !c.probing && (_local || !c.server)) [self search];
+}
+
+- (void)downloadsChanged
+{
+    if (_local) [_downloads refresh];
+    [super downloadsChanged];
 }
 
 - (void)search
@@ -725,8 +786,11 @@ static NSString *MPSongsPath(NSInteger sort)
     MPConnection *c = [MPConnection shared];
     MPServer *srv = c.server;
     int gen = ++_generation;
-    if ([q length] < 2 || !srv) {
+    BOOL offline = [self offline];
+    if ([q length] && offline && [[MPDownloads shared] usedBytes] > 0) { [self searchDownloads:q]; return; }
+    if ([q length] < 2 || offline) {
         for (int i = 0; i < 3; i++) _sections[i] = [NSArray array];
+        [self setLocal:NO];
         _footer.text = srv ? @"" : c.status;
         [self.tableView reloadData];
         return;
@@ -738,7 +802,8 @@ static NSString *MPSongsPath(NSInteger sort)
     __weak MPSearchController *weak = self;
     MPRunNet(^{
         NSString *error = nil;
-        id json = MPRequest(@"server (search)", @"GET", url, headers, 0, NULL, &error);
+        int status = 0;
+        id json = MPRequest(@"server (search)", @"GET", url, headers, 0, &status, &error);
         NSMutableArray *found = [NSMutableArray arrayWithObjects:[NSMutableArray array], [NSMutableArray array],
                                  [NSMutableArray array], nil];
         for (id hub in MPArray(MPGet(MPGet(json, @"MediaContainer"), @"Hub")))
@@ -751,24 +816,46 @@ static NSString *MPSongsPath(NSInteger sort)
             }
         MPMain(^{
             MPSearchController *me = weak;
-            if (me) [me results:json ? found : nil error:error generation:gen];
+            if (me) [me results:json ? found : nil unreachable:!json && !status error:error query:q generation:gen];
         });
     });
 }
 
-- (void)results:(NSArray *)found error:(NSString *)error generation:(int)gen
+- (void)results:(NSArray *)found unreachable:(BOOL)unreachable error:(NSString *)error query:(NSString *)q generation:(int)gen
 {
     if (gen != _generation) return;
+    if (unreachable && [[MPDownloads shared] usedBytes] > 0) { [self searchDownloads:q]; return; }
+    [self setLocal:NO];
     NSUInteger n = 0;
     for (int i = 0; i < 3; i++) { _sections[i] = found ? [found objectAtIndex:i] : [NSArray array]; n += [_sections[i] count]; }
     _footer.text = !found ? error : n ? @"" : L(@"search.none");
     [self.tableView reloadData];
 }
 
-- (NSArray *)itemsInSection:(NSInteger)s { return _sections[s]; }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 3; }
+- (NSArray *)itemsInSection:(NSInteger)s { return _local ? [_downloads itemsInSection:s] : s < 3 ? _sections[s] : nil; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _local ? MPFoundSections : 3; }
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s
 {
+    if (_local) return [_downloads titleForSection:s];
     return [_sections[s] count] ? L(s == 0 ? @"menu.artists" : s == 1 ? @"menu.albums" : @"tracks") : nil;
+}
+
+// results from the downloads behave as in "Downloads": only what is on the device is played
+- (void)open:(NSDictionary *)d in:(NSArray *)items
+{
+    if (_local) MPDownloadOpen(d, items, self);
+    else [super open:d in:items];
+}
+
+- (void)showActions:(NSDictionary *)d
+{
+    if (!_local) { [super showActions:d]; return; }
+    __weak MPSearchController *weak = self;
+    MPDownloadActions(d, self, ^{
+        MPSearchController *me = weak;
+        if (!me) return;
+        [me->_downloads drop:d];
+        [me.tableView reloadData];
+    });
 }
 @end

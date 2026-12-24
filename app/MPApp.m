@@ -8,6 +8,7 @@
 #import "MPDownloads.h"
 #import "MPDownloadsUI.h"
 #import "MPGoTo.h"
+#import "MPHistory.h"
 #import "MPImages.h"
 #import "MPNowPlaying.h"
 #import "MPPlayback.h"
@@ -107,13 +108,13 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 
 @implementation MPMenuController
 
-// the number of the page shown by each row; genres (9) and decades (10) sit after the albums
-static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9, 10, 5, 6, 7, 8 }; return e[row]; }
+// the number of the page shown by each row; genres (9) and decades (10) sit after the albums, history (11) after playlists
+static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9, 10, 5, 11, 6, 7, 8 }; return e[row]; }
 
 - (NSArray *)entries
 {
     return [NSArray arrayWithObjects:@"home", @"menu.home", @"search", @"menu.search", @"songs", @"menu.songs", @"artist", @"menu.artists",
-            @"album", @"menu.albums", @"tag", @"menu.genres", @"calendar", @"menu.decades", @"playlist", @"menu.playlists", @"play", @"menu.now",
+            @"album", @"menu.albums", @"tag", @"menu.genres", @"calendar", @"menu.decades", @"playlist", @"menu.playlists", @"clock", @"menu.history", @"play", @"menu.now",
             @"download", @"menu.downloads", @"gear", @"menu.settings", nil];
 }
 
@@ -289,6 +290,7 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     else if (i == 7) v = [MPDownloadsController new];
     else if (i == 8) v = [MPSettingsController new];
     else if (i == 9 || i == 10) v = [[MPTagsController alloc] initWithField:i == 9 ? @"genre" : @"decade"];
+    else if (i == 11) v = [MPHistoryController new];
     else v = [MPHomeController new];
     _menu.current = i;
     [_menu.tableView reloadData];

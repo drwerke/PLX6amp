@@ -263,3 +263,49 @@
 "xfade.title" = "Crossfade";
 "xfade.seconds" = "%ld seconds";
 "xfade.note" = "Fades one track into the next. Never between tracks of an album heard in order, which stay gapless, nor with repeat one. Skipped when the network is too slow.";
+
+/* lyrics and cover swipe */
+"lyrics.loading" = "Loading lyrics…";
+"lyrics.none" = "No lyrics";
+"ax.lyrics" = "Lyrics";
+"ax.cover" = "Artwork";
+"ax.cover.hint" = "Swipe with three fingers to change track";
+
+/* history and statistics */
+"menu.history" = "History";
+"history.today" = "Today";
+"history.yesterday" = "Yesterday";
+"history.gone" = "No longer on the server";
+"history.stats" = "Statistics";
+"history.week" = "7 days";
+"history.month" = "30 days";
+"history.year" = "12 months";
+"history.all" = "All time";
+"history.time" = "Estimated time: %ld h %ld min";
+"history.artistCount" = "Artists: %ld";
+"history.albumCount" = "Albums: %ld";
+"history.topTracks" = "Top tracks";
+"history.topArtists" = "Top artists";
+"history.topAlbums" = "Top albums";
+"history.reading" = "Reading the history… %ld plays";
+"history.lengths" = "Track lengths… %ld of %ld";
+"history.tapCancel" = "Tap to cancel";
+"history.cancelled" = "Cancelled. Tap to start again.";
+"history.updated" = "Updated %@";
+"history.estimate" = "The time is an estimate: each play counts for the whole length of the track.";
+"history.capped" = "Only the last %ld plays are counted.";
+"history.partial" = "Too many different items: rankings are approximate.";
+"history.everyone" = "The app cannot tell which account you are on this server: these plays may include other people's.";
+"history.ask" = "The app cannot tell which account you are on this server, so the history may include other people's plays.\nTap to show it anyway.";
+"history.denied" = "The server does not give this account its playback history, so there are no dates or periods. History shows the most played tracks from the server's counts.";
+"history.plays.one" = "%ld play";
+"history.plays.other" = "%ld plays";
+"history.days.one" = "%ld day with music";
+"history.days.other" = "%ld days with music";
+"history.unknown.one" = "%ld play of a track no longer on the server is not in the time.";
+"history.unknown.other" = "%ld plays of tracks no longer on the server are not in the time.";
+
+/* search in the downloads */
+"dl.search" = "Search downloads";
+"search.localOffline" = "Server unreachable: results from your downloads";
+"search.localConnecting" = "Looking for the server: results from your downloads";

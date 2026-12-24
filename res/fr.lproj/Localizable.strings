@@ -263,3 +263,49 @@
 "xfade.title" = "Fondu enchaîné";
 "xfade.seconds" = "%ld secondes";
 "xfade.note" = "Enchaîne les morceaux en fondu. Jamais entre les morceaux d'un album lu dans l'ordre, qui restent sans coupure, ni avec la répétition d'un morceau. Ignoré si le réseau est trop lent.";
+
+/* lyrics and cover swipe */
+"lyrics.loading" = "Chargement des paroles…";
+"lyrics.none" = "Aucune parole";
+"ax.lyrics" = "Paroles";
+"ax.cover" = "Pochette";
+"ax.cover.hint" = "Balayez avec trois doigts pour changer de titre";
+
+/* history and statistics */
+"menu.history" = "Historique";
+"history.today" = "Aujourd’hui";
+"history.yesterday" = "Hier";
+"history.gone" = "N’est plus sur le serveur";
+"history.stats" = "Statistiques";
+"history.week" = "7 jours";
+"history.month" = "30 jours";
+"history.year" = "12 mois";
+"history.all" = "Depuis toujours";
+"history.time" = "Durée estimée : %ld h %ld min";
+"history.artistCount" = "Artistes : %ld";
+"history.albumCount" = "Albums : %ld";
+"history.topTracks" = "Titres les plus écoutés";
+"history.topArtists" = "Artistes les plus écoutés";
+"history.topAlbums" = "Albums les plus écoutés";
+"history.reading" = "Lecture de l’historique… %ld écoutes";
+"history.lengths" = "Durées des titres… %ld sur %ld";
+"history.tapCancel" = "Toucher pour annuler";
+"history.cancelled" = "Annulé. Toucher pour recommencer.";
+"history.updated" = "Mis à jour : %@";
+"history.estimate" = "La durée est une estimation : chaque écoute compte pour toute la durée du titre.";
+"history.capped" = "Seules les %ld dernières écoutes sont comptées.";
+"history.partial" = "Trop d’éléments différents : les classements sont approximatifs.";
+"history.everyone" = "L’app ne sait pas quel compte vous êtes sur ce serveur : ces écoutes peuvent inclure celles d’autres personnes.";
+"history.ask" = "L’app ne sait pas quel compte vous êtes sur ce serveur : l’historique peut inclure les écoutes d’autres personnes.\nToucher pour l’afficher quand même.";
+"history.denied" = "Le serveur ne donne pas l’historique à ce compte : il n’y a ni dates ni périodes. L’historique montre les titres les plus écoutés d’après les compteurs du serveur.";
+"history.plays.one" = "%ld écoute";
+"history.plays.other" = "%ld écoutes";
+"history.days.one" = "%ld jour avec musique";
+"history.days.other" = "%ld jours avec musique";
+"history.unknown.one" = "%ld écoute d’un titre qui n’est plus sur le serveur n’est pas dans la durée.";
+"history.unknown.other" = "%ld écoutes de titres qui ne sont plus sur le serveur ne sont pas dans la durée.";
+
+/* search in the downloads */
+"dl.search" = "Rechercher dans les téléchargements";
+"search.localOffline" = "Serveur injoignable : résultats de vos téléchargements";
+"search.localConnecting" = "Recherche du serveur : résultats de vos téléchargements";

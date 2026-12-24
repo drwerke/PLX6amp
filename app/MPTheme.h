@@ -10,7 +10,7 @@ UIColor *MPTextColor(void);
 UIColor *MPSubColor(void);
 UIColor *MPAccentColor(void);    // amber
 
-// names: menu play pause next prev shuffle repeat repeat1 home search songs artist album playlist disc gear more queue down download
+// names: menu play pause next prev shuffle repeat repeat1 home search songs artist album playlist disc gear more queue down download lyrics
 UIImage *MPIcon(NSString *name, CGFloat size, UIColor *color);
 void MPThemeApply(void);
 UIBarButtonItem *MPIconItem(NSString *icon, id target, SEL action);

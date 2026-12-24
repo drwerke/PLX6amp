@@ -263,3 +263,49 @@
 "xfade.title" = "Überblenden";
 "xfade.seconds" = "%ld Sekunden";
 "xfade.note" = "Blendet einen Titel in den nächsten über. Nie zwischen den Titeln eines Albums, das der Reihe nach läuft (bleibt lückenlos), und nicht bei Titelwiederholung. Entfällt bei zu langsamem Netz.";
+
+/* lyrics and cover swipe */
+"lyrics.loading" = "Songtext wird geladen…";
+"lyrics.none" = "Kein Songtext";
+"ax.lyrics" = "Songtext";
+"ax.cover" = "Cover";
+"ax.cover.hint" = "Mit drei Fingern wischen, um den Titel zu wechseln";
+
+/* history and statistics */
+"menu.history" = "Verlauf";
+"history.today" = "Heute";
+"history.yesterday" = "Gestern";
+"history.gone" = "Nicht mehr auf dem Server";
+"history.stats" = "Statistik";
+"history.week" = "7 Tage";
+"history.month" = "30 Tage";
+"history.year" = "12 Monate";
+"history.all" = "Gesamt";
+"history.time" = "Geschätzte Zeit: %ld h %ld min";
+"history.artistCount" = "Interpreten: %ld";
+"history.albumCount" = "Alben: %ld";
+"history.topTracks" = "Meistgehörte Titel";
+"history.topArtists" = "Meistgehörte Interpreten";
+"history.topAlbums" = "Meistgehörte Alben";
+"history.reading" = "Verlauf wird gelesen… %ld Wiedergaben";
+"history.lengths" = "Titellängen… %ld von %ld";
+"history.tapCancel" = "Zum Abbrechen tippen";
+"history.cancelled" = "Abgebrochen. Zum Neustart tippen.";
+"history.updated" = "Aktualisiert: %@";
+"history.estimate" = "Die Zeit ist geschätzt: Jede Wiedergabe zählt mit der ganzen Titellänge.";
+"history.capped" = "Nur die letzten %ld Wiedergaben werden gezählt.";
+"history.partial" = "Zu viele verschiedene Einträge: Die Ranglisten sind ungefähr.";
+"history.everyone" = "Die App kann nicht erkennen, welches Konto du auf diesem Server bist: Diese Wiedergaben können auch von anderen stammen.";
+"history.ask" = "Die App kann nicht erkennen, welches Konto du auf diesem Server bist, der Verlauf kann also Wiedergaben anderer enthalten.\nTippen, um ihn trotzdem zu zeigen.";
+"history.denied" = "Der Server gibt diesem Konto den Verlauf nicht, daher gibt es weder Daten noch Zeiträume. Der Verlauf zeigt die meistgehörten Titel nach den Zählern des Servers.";
+"history.plays.one" = "%ld Wiedergabe";
+"history.plays.other" = "%ld Wiedergaben";
+"history.days.one" = "%ld Tag mit Musik";
+"history.days.other" = "%ld Tage mit Musik";
+"history.unknown.one" = "%ld Wiedergabe eines nicht mehr vorhandenen Titels fehlt in der Zeit.";
+"history.unknown.other" = "%ld Wiedergaben nicht mehr vorhandener Titel fehlen in der Zeit.";
+
+/* search in the downloads */
+"dl.search" = "Downloads durchsuchen";
+"search.localOffline" = "Server nicht erreichbar: Treffer aus deinen Downloads";
+"search.localConnecting" = "Server wird gesucht: Treffer aus deinen Downloads";

@@ -7,7 +7,7 @@ The components below keep their own licences.
 
 | Component | Where it comes from | Licence | Integrity |
 |---|---|---|---|
-| OpenSSL 3.5.10 LTS (statically linked, the default; not stored in this repository; one file changed by `tools/openssl3/patches/`) | https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz | Apache License 2.0 (text below) | SHA-256 of the archive: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 |
+| OpenSSL 3.5.10 LTS (statically linked, the default; not stored in this repository; one file changed by the patch of the openssl-ios6 recipe, Apache-2.0, https://github.com/drwerke/openssl-ios6, commit in `tools/openssl-ios6.pin`) | https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz | Apache License 2.0 (text below) | SHA-256 of the archive: 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 |
 | OpenSSL 1.1.1w (statically linked instead of 3.5.10 with `make OSSL=1.1.1`; not stored in this repository) | https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz | OpenSSL and SSLeay licences (text below) | SHA-256 of the archive: cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8 |
 | dr_flac 0.13.5 (`third_party/dr_flac/dr_flac.h`, unmodified) | https://raw.githubusercontent.com/mackron/dr_libs/dfbebc36e7a17a0f9511798c1bd77d96f0e74413/dr_flac.h | Unlicense (public domain) or MIT-0 (text below) | SHA-256 bd569c910a7c465e481fd50af84e2871e81e2154e30ac510d98f953cc0d5a546 |
 | CA certificate list (`res/cacert.pem`, 148 certificates from Mozilla's root store) | the files in `/usr/share/ca-certificates/mozilla/` of the Debian package `ca-certificates` 20250419+deb13u1, https://packages.debian.org/source/trixie/ca-certificates | Mozilla Public License 2.0, https://www.mozilla.org/en-US/MPL/2.0/ | SHA-256 8e7bf57af7847b1665190185c5106d6b7d862a141aeff597ba5e5e6d6107f938 |
@@ -28,7 +28,8 @@ GPL-3.0) was consulted to learn how the server behaves. No Plezy source code is 
 
 Copyright (c) 1998-2026 The OpenSSL Project Authors; copyright (c) 1995-1998 Eric A. Young, Tim J. Hudson. All rights reserved.
 This product includes software developed by the OpenSSL Project (https://www.openssl.org/). The changes made to build it for
-iOS 6 are in `tools/openssl3/patches/`. Full licence text:
+iOS 6 are in the openssl-ios6 recipe (https://github.com/drwerke/openssl-ios6, folder `patches/`, at the commit written in
+`tools/openssl-ios6.pin`). Full licence text:
 
 ```
 

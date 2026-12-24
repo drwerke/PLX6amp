@@ -4,7 +4,3 @@ build/
 toolchain/
 __pycache__/
 *.ipa
-tools/openssl3/host/
-tools/openssl3/out/
-tools/openssl3/work/
-tools/openssl3/dl/

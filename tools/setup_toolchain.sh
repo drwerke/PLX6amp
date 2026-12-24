@@ -4,8 +4,10 @@
 # Copyright (C) 2026 PLX6amp contributors
 # Modified on 2026-12-23 for PLX6amp: paths adapted to this repository (copied from Legacygram's ios/tools/setup_toolchain.sh).
 # Modified on 2026-12-24 for PLX6amp: OpenSSL 3.5 LTS by default, 1.1.1w only on request.
+# Modified on 2026-12-24 for PLX6amp: the OpenSSL 3.5 recipe comes from the openssl-ios6 repository.
 # Prepares toolchain/ (Linux x86_64): Theos toolchain, iPhoneOS 9.3 SDK and OpenSSL 3.5 LTS for armv7 and armv7s
-# (toolchain/openssl3, built by tools/openssl3/build.sh).
+# (toolchain/openssl3, built by the openssl-ios6 recipe at the commit fixed in tools/openssl-ios6.pin, which is fetched
+# into toolchain/openssl-ios6; OPENSSL_IOS6_DIR=/checkout uses a local copy without network).
 #   tools/setup_toolchain.sh                then   make TC=toolchain ipa
 #   tools/setup_toolchain.sh --with-1.1.1   also builds 1.1.1w (end of life) in toolchain/openssl, for make OSSL=1.1.1
 # Needs no root. Downloads about 150 MB (about 10 more with --with-1.1.1); the hashes are those of the files used for the
@@ -17,7 +19,8 @@ case "${1:-}" in
   --with-1.1.1) OLD=1 ;;
   *) echo "usage: $0 [--with-1.1.1]" >&2; exit 2 ;;
 esac
-ROOT="$(cd "$(dirname "$0")/.." && pwd)/toolchain"
+TOOLS="$(cd "$(dirname "$0")" && pwd)"
+ROOT="${TOOLS%/*}/toolchain"
 mkdir -p "$ROOT/dl"; cd "$ROOT"
 get() { # url file sha256
   [ -f "dl/$2" ] || curl -fL -o "dl/$2" "$1"
@@ -36,13 +39,16 @@ C=iPhoneOS9.3.sdk/usr/lib/system/libsystem_c.tbd
 for f in _memchr _memcmp _memcpy _memmove _memset _strchr _strcmp _strncmp; do
   grep -qE "[ ,]$f[ ,]" "$C" || sed -i "0,/symbols: *\[ /s//&$f, /" "$C"
 done
-# OpenSSL 3.5 LTS
-if [ ! -f openssl3/lib/libssl.a ]; then
+# OpenSSL 3.5 LTS. RECIPE-COMMIT says which recipe built toolchain/openssl3: another one means build again.
+RECIPE="$("$TOOLS/openssl_ios6.sh" dir)"
+. "$TOOLS/openssl-ios6.pin"
+if [ ! -f openssl3/lib/libssl.a ] || [ "$(cat openssl3/RECIPE-COMMIT 2>/dev/null)" != "$OPENSSL_IOS6_COMMIT" ]; then
   get https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz openssl-3.5.10.tar.gz \
       809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
-  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" TARBALL="$ROOT/dl/openssl-3.5.10.tar.gz" "$ROOT/../tools/openssl3/build.sh" plx
-  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" "$ROOT/../tools/openssl3/check_symbols.sh" plx
-  rm -rf openssl3; cp -r ossl3-build/out/plx openssl3
+  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" TARBALL="$ROOT/dl/openssl-3.5.10.tar.gz" "$RECIPE/build.sh" tls
+  TC="$ROOT" OUT_ROOT="$ROOT/ossl3-build" "$RECIPE/check_symbols.sh" tls
+  rm -rf openssl3; cp -r ossl3-build/out/tls openssl3
+  echo "$OPENSSL_IOS6_COMMIT" > openssl3/RECIPE-COMMIT
 fi
 # OpenSSL 1.1.1w, only on request
 if [ "$OLD" = 1 ]; then

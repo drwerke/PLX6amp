@@ -263,3 +263,49 @@
 "xfade.title" = "Dissolvenza tra brani";
 "xfade.seconds" = "%ld secondi";
 "xfade.note" = "Sfuma un brano nel successivo. Mai tra i brani di un album ascoltato in ordine, che restano senza pause, né con «ripeti uno». Saltata se la rete è troppo lenta.";
+
+/* lyrics and cover swipe */
+"lyrics.loading" = "Carico il testo…";
+"lyrics.none" = "Nessun testo";
+"ax.lyrics" = "Testo";
+"ax.cover" = "Copertina";
+"ax.cover.hint" = "Scorri con tre dita per cambiare brano";
+
+/* history and statistics */
+"menu.history" = "Cronologia";
+"history.today" = "Oggi";
+"history.yesterday" = "Ieri";
+"history.gone" = "Non più sul server";
+"history.stats" = "Statistiche";
+"history.week" = "7 giorni";
+"history.month" = "30 giorni";
+"history.year" = "12 mesi";
+"history.all" = "Sempre";
+"history.time" = "Tempo stimato: %ld h %ld min";
+"history.artistCount" = "Artisti: %ld";
+"history.albumCount" = "Album: %ld";
+"history.topTracks" = "Brani più ascoltati";
+"history.topArtists" = "Artisti più ascoltati";
+"history.topAlbums" = "Album più ascoltati";
+"history.reading" = "Lettura della cronologia… %ld ascolti";
+"history.lengths" = "Durate dei brani… %ld di %ld";
+"history.tapCancel" = "Tocca per annullare";
+"history.cancelled" = "Annullato. Tocca per ricominciare.";
+"history.updated" = "Aggiornato il %@";
+"history.estimate" = "Il tempo è una stima: ogni ascolto vale l'intera durata del brano.";
+"history.capped" = "Sono contati solo gli ultimi %ld ascolti.";
+"history.partial" = "Troppe voci diverse: le classifiche sono approssimative.";
+"history.everyone" = "L'app non sa quale account sei su questo server: questi ascolti possono includere quelli di altre persone.";
+"history.ask" = "L'app non sa quale account sei su questo server, quindi la cronologia può includere ascolti di altre persone.\nTocca per mostrarla comunque.";
+"history.denied" = "Il server non dà a questo account la cronologia, quindi non ci sono date né periodi. La Cronologia mostra i brani più ascoltati secondo i conteggi del server.";
+"history.plays.one" = "%ld ascolto";
+"history.plays.other" = "%ld ascolti";
+"history.days.one" = "%ld giorno con musica";
+"history.days.other" = "%ld giorni con musica";
+"history.unknown.one" = "%ld ascolto di un brano non più sul server non è nel tempo.";
+"history.unknown.other" = "%ld ascolti di brani non più sul server non sono nel tempo.";
+
+/* search in the downloads */
+"dl.search" = "Cerca nei download";
+"search.localOffline" = "Server non raggiungibile: risultati dai tuoi download";
+"search.localConnecting" = "Ricerca del server in corso: risultati dai tuoi download";

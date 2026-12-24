@@ -4,10 +4,12 @@
 #import "MPBrowse.h"
 #import "MPConnection.h"
 #import "MPLanguage.h"
+#import "MPLyrics.h"
 #import "MPPlayback.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <netinet/in.h>
+#include "mp_find.h"
 #include "mp_flac.h"
 #include "mp_ios.h"
 #include "mp_mp3.h"
@@ -93,6 +95,12 @@ static void MPCollectColl(void *ctx, const char *server, const char *key, const 
     e.count = n;
     e.done = done;
     [(__bridge NSMutableArray *)ctx addObject:e];
+}
+
+// "server/key" of the complete tracks
+static void MPCollectDone(void *ctx, const mp_dl_item *it, const mp_dl_info *info, int single)
+{
+    if (info->state == MP_DL_DONE) [(__bridge NSMutableSet *)ctx addObject:[NSString stringWithFormat:@"%s/%s", it->server, it->key]];
 }
 
 #pragma mark -
@@ -598,9 +606,30 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     return out;
 }
 
+- (NSArray *)allTracks
+{
+    NSMutableArray *entries = [NSMutableArray array], *out = [NSMutableArray array];
+    if (_dl) mp_dl_tracks(_dl, MPCollectTrack, (__bridge void *)entries);
+    for (MPEntry *e in entries) [out addObject:[self dictionaryFor:e]];
+    return out;
+}
+
++ (NSString *)foldedName:(NSString *)name
+{
+    char buf[256];
+    mp_find_fold([name UTF8String], buf, sizeof buf);
+    return [NSString stringWithUTF8String:buf] ?: @"";
+}
+
 - (NSArray *)tracksOf:(NSDictionary *)collection
 {
     NSMutableArray *entries = [NSMutableArray array], *out = [NSMutableArray array];
+    if ([[collection objectForKey:@"type"] isEqualToString:@"artist"]) {
+        NSString *fold = [collection objectForKey:@"fold"];
+        for (NSDictionary *t in [self allTracks])
+            if ([[MPDownloads foldedName:[t objectForKey:@"a"]] isEqualToString:fold]) [out addObject:t];
+        return out;
+    }
     NSString *sid = [self sidOf:collection], *key = MPCollectionKey(collection);
     if (_dl && sid && key) mp_dl_members(_dl, [sid UTF8String], [key UTF8String], MPCollectTrack, (__bridge void *)entries);
     for (MPEntry *e in entries) [out addObject:[self dictionaryFor:e]];
@@ -609,8 +638,14 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
 
 - (NSArray *)playable:(NSArray *)tracks
 {
+    NSMutableSet *done = [NSMutableSet set];
+    if (_dl) mp_dl_tracks(_dl, MPCollectDone, (__bridge void *)done);
+    NSString *current;
+    @synchronized (self) { current = _sid; }
     NSMutableArray *a = [NSMutableArray array];
-    for (NSDictionary *t in tracks) if ([self hasTrack:t]) [a addObject:t];
+    for (NSDictionary *t in tracks)
+        if ([done containsObject:[NSString stringWithFormat:@"%@/%@", [t objectForKey:@"sid"] ?: current, [t objectForKey:@"k"]]])
+            [a addObject:t];
     return a;
 }
 
@@ -745,6 +780,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
                 if (data) [data writeToFile:path atomically:YES];
                 else if (!status) break;                         // network: try again later
             }
+            [self fetchLyrics:srv server:sid];
             MPMain(^{
                 _fetchingCovers = NO;
                 if (_moreCovers) [self fetchCovers];
@@ -753,8 +789,49 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     });
 }
 
+// the lyrics of what is stored, asked once: one file per track next to the artwork, empty = none.
+// The records of the archive are not touched.
+- (void)fetchLyrics:(MPServer *)srv server:(NSString *)sid
+{
+    NSMutableArray *entries = [NSMutableArray array];
+    mp_dl_tracks(_dl, MPCollectTrack, (__bridge void *)entries);
+    NSString *dir = [MPLyrics downloadDir];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    for (MPEntry *e in entries) {
+        @autoreleasepool {
+            if (![e.sid isEqualToString:sid]) continue;
+            NSString *name = [MPLyrics keyFor:[NSDictionary dictionaryWithObject:e.key forKey:@"k"] server:sid];
+            NSString *path = name ? [dir stringByAppendingPathComponent:name] : nil;
+            if (!path || [fm fileExistsAtPath:path]) continue;
+            // the list may be long: not a reason to go on over mobile data once Wi-Fi is left
+            if (([self flags] & kSCNetworkReachabilityFlagsIsWWAN) && !self.cellular) break;
+            NSData *data = nil;
+            int r = [MPLyrics ask:srv key:e.key data:&data];
+            if (r < 0) break;                                    // try again later
+            [r ? data : [NSData data] writeToFile:path atomically:YES];
+        }
+    }
+}
+
+- (void)pruneLyrics
+{
+    NSMutableArray *entries = [NSMutableArray array];
+    NSMutableSet *used = [NSMutableSet set];
+    mp_dl_tracks(_dl, MPCollectTrack, (__bridge void *)entries);
+    for (MPEntry *e in entries) {
+        NSString *name = [MPLyrics keyFor:[NSDictionary dictionaryWithObject:e.key forKey:@"k"] server:e.sid];
+        if (name) [used addObject:name];
+    }
+    NSString *dir = [MPLyrics downloadDir];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *n in [fm contentsOfDirectoryAtPath:dir error:NULL])
+        if (![used containsObject:n]) [fm removeItemAtPath:[dir stringByAppendingPathComponent:n] error:NULL];
+}
+
 - (void)pruneCovers
 {
+    [self pruneLyrics];
     NSDictionary *used = [self covers:nil];
     NSString *dir = [MPDownloadDir() stringByAppendingPathComponent:@"covers"];
     NSFileManager *fm = [NSFileManager defaultManager];

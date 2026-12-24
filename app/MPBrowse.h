@@ -20,6 +20,7 @@ extern NSString *const MPAllTracksPath;
 
 @interface MPTableController : UITableViewController <UIActionSheetDelegate>
 - (NSArray *)itemsInSection:(NSInteger)section;
+- (NSDictionary *)itemAt:(NSIndexPath *)ip;
 - (void)connectionReady;               // called when a server is (again) available
 - (void)open:(NSDictionary *)item in:(NSArray *)items;
 - (void)showActions:(NSDictionary *)item;

@@ -96,5 +96,37 @@ assert ask("DELETE", "/playlists/%s" % pl)[0] == 204
 assert ask("DELETE", "/playlists/%s" % pl)[0] == 404 and ask("GET", items)[0] == 404
 print("ok    playlists: create, add, move, remove, rename, delete, smart and missing ones refused")
 
+# lyrics: listed among the streams of the track (streamType 4), then fetched from their own address
+seen = set()
+for k in keys(get("%s/all?type=10&sort=addedAt" % S, 0, 12)):
+    streams = get("/library/metadata/%s" % k)["Metadata"][0]["Media"][0]["Part"][0].get("Stream", [])
+    for st in (s for s in streams if s["streamType"] == 4):
+        with urlopen(BASE + st["key"], timeout=10) as r:
+            body = r.read().decode("utf-8")
+        assert {"lrc": "[00:", "xml": "<Line ", "txt": "Paper lanterns"}[st["format"]] in body, st["format"]
+        seen.add(st["format"])
+    if not streams:
+        seen.add(None)
+        assert ask("GET", "/library/streams/%s" % k)[0] == 404
+assert seen == {"lrc", "xml", "txt", None}
+print("ok    lyrics: LRC, XML and plain text streams, tracks without them")
+
+# history: newest first, pages, one account on request, tracks removed from the library
+H = "/status/sessions/history/all?sort=viewedAt:desc&librarySectionID=%s" % demo.SECTION
+everyone = get(H, 0, 1000)["Metadata"]
+mine = get(H + "&accountID=1", 0, 1000)["Metadata"]
+assert [r["viewedAt"] for r in everyone] == sorted((r["viewedAt"] for r in everyone), reverse=True)
+assert {r["accountID"] for r in everyone} == {1, 42} and {r["accountID"] for r in mine} == {1}
+assert get(H, 200, 200)["Metadata"] == everyone[200:400]
+wanted = [r.get("ratingKey") for r in mine[:100] if r.get("ratingKey")]
+found = keys(get("/library/metadata/%s" % ",".join(wanted)))
+assert found and set(found) < set(wanted)
+assert any("ratingKey" not in r for r in mine) and ask("GET", "/library/metadata/1,2")[0] == 404
+server.history = "shared"
+assert {r["accountID"] for r in get(H + "&accountID=1", 0, 1000)["Metadata"]} == {42}
+server.history = "denied"
+assert ask("GET", H)[0] == 403
+print("ok    history: order, pages, accounts, removed tracks, refused")
+
 server.shutdown()
 server.server_close()

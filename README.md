@@ -1,4 +1,4 @@
-# PLX6amp 0.4.0
+# PLX6amp 0.5.0
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -11,7 +11,7 @@ Italian summary with the on-device test plan: [README.it.md](README.it.md).
 
 ## Status
 
-**0.4.0 is a pre-release.** It was developed and tried on one device only, an iPhone 3GS with iOS 6.1.6; several features
+**0.5.0 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -21,18 +21,23 @@ Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
 - RAM 15-16.5 MB (17.2 MB with equaliser and crossfade); FLAC decoding 5-9% CPU depending on the track; equaliser about
   9% CPU.
 - One crossfade, mixed in 245 ms, without interruptions.
-- TLS: 70-98 ms for the first handshake on the local network, about 35 ms when resumed. `tools/ssltest.c` gave the same
+- TLS: 70-98 ms for the first handshake on the local network, about 35 ms when resumed. `ssltest` (the check program of the OpenSSL recipe) gave the same
   results as on the computer (148 certificates, 8 TLS 1.3 connections).
 - A track listened to once counts as one play on the server.
 
+- Offline downloads: downloading, and listening without a network.
+
+On an iPad 4 (iOS 6.1.3, armv7s) 0.4.0 has had one short session only: sign-in, local connection and playback, no crash.
+
 Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, use away from home.
 
-The release adds one change made after those sessions and only compiled: the message shown when play is pressed while the
-server is still being searched.
+0.5.0 has only been opened on the 3GS for about a minute, with FLAC playback and no crash.
 
-**Not tried on a device yet:** offline downloads, playlist editing, the alphabet index, Genres and Decades, volume
-levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, 0.4.0 on a mobile network, iPad,
-armv7s devices.
+**Not confirmed on a device yet:** everything new in 0.5.0 (lyrics, artwork swipe, download search, history and statistics;
+how a real server answers for lyrics and history is partly an assumption), the message shown when play is pressed while
+the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
+levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, and use
+on a mobile network since 0.4.0.
 
 ## Features
 
@@ -56,6 +61,10 @@ armv7s devices.
   untagged tracks). As long as no track with data has ever been met, nothing is turned down.
 - Favorites (the server's star rating), sleep timer with a fade (15-60 minutes or end of the track), "Go to album /
   artist"; without the server, "Go to album" opens the downloaded album.
+- Lyrics from the server's own files, timed or plain; no external services. Swipe the artwork for previous / next.
+- Search in the downloads, also without a network.
+- History of what was listened to, and statistics computed on the device; without access to the server's history, the most
+  played tracks.
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
@@ -76,6 +85,11 @@ armv7s. To prepare them inside this repository:
     tools/setup_toolchain.sh        # downloads about 150 MB, verifies, builds OpenSSL; into toolchain/
     make TC=toolchain ipa           # build/PLX6amp.ipa
 
+OpenSSL is built with the recipe of [openssl-ios6](https://github.com/drwerke/openssl-ios6), at the full commit fixed in
+`tools/openssl-ios6.pin`. The script fetches it with git into `toolchain/openssl-ios6`; with
+`OPENSSL_IOS6_DIR=/folder` it uses a checkout of that commit that you already have, without fetching (this works for
+`make test` and `make ssltest` too).
+
 `TC` is the folder that holds them (default `../legacygram/toolchain`, a neighbouring checkout of the Legacygram project);
 `SSL=` points to an OpenSSL folder (`include/`, `lib/`) somewhere else. The script was copied and adapted from Legacygram.
 **The Apple SDK is not included** in this repository, and you are responsible for your right to use it.
@@ -86,19 +100,23 @@ armv7s. To prepare them inside this repository:
 Tests on the computer (need `gcc`, `python3`, `perl`, `openssl` and `libFLAC.so`), with the same OpenSSL version built for
 the computer:
 
-    tools/openssl3/build_host.sh asan    # once
+    tools/openssl_ios6.sh host asan      # once
     make test                            # or HOSSL=/other/openssl/folder make test
 
 Icons and launch images: `python3 -I tools/make_assets.py` (needs Pillow).
 
 ### OpenSSL
 
-The normal build links **OpenSSL 3.5.10 LTS** (supported until 2030-04-08). `tools/openssl3/build.sh` builds it and
-`tools/openssl3/check_symbols.sh` checks that it needs nothing newer than iOS 6. The default security level is 2: a server
+The normal build links **OpenSSL 3.5.10 LTS** (supported until 2030-04-08). `build.sh` of openssl-ios6 (profile `tls`)
+builds it and its `check_symbols.sh` checks that it needs nothing newer than iOS 6. The default security level is 2: a server
 with an RSA or DH key shorter than 2048 bits, or a certificate signed with SHA-1, is refused; TLS 1.2 is the minimum.
-TLS 1.3 post-quantum groups are left out. clang 11 miscompiles part of it for armv7; `tools/openssl3/90-ios6.conf` turns
-off the two compiler passes involved. To check a build on a device: `make ssltest`, run it there and on the computer
-with `res/cacert.pem`, and compare the lines that start with "same".
+TLS 1.3 post-quantum groups are left out. clang 11 miscompiles part of it for armv7; the recipe turns off the two
+compiler passes involved, and the Makefile does the same for the app. To check a build on a device: `make ssltest`
+(`build/ssl3/ssltest`), run it there with `res/cacert.pem`, build the same program for the computer, and compare the
+lines that start with "same":
+
+    d=$(tools/openssl_ios6.sh dir); h=toolchain/ossl3-build/host/asan
+    gcc -fsanitize=address -I$h/include -o build/ssltest_pc $d/tools/ssltest.c $h/libssl.a $h/libcrypto.a -lpthread -ldl
 
 OpenSSL 1.1.1w, which is end of life, can still be used: `tools/setup_toolchain.sh --with-1.1.1`, then
 `make TC=toolchain OSSL=1.1.1 ipa` (`build/ssl111/PLX6amp.ipa`). Tests accept a 1.1.1w built for the computer as `HOSSL`.
@@ -116,14 +134,15 @@ The normal build links OpenSSL 3.5.10 statically, so the corresponding source of
 - OpenSSL 3.5.10, official release archive:
   https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
   SHA-256 `809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03`;
-- the options and the patch used to build it, in `tools/openssl3/`.
+- the recipe used to build it (scripts, options and the patch):
+  https://github.com/drwerke/openssl-ios6 at the full commit written in `tools/openssl-ios6.pin` of this repository.
 
 A build with `OSSL=1.1.1` links OpenSSL 1.1.1w instead:
 https://github.com/openssl/openssl/releases/download/OpenSSL_1_1_1w/openssl-1.1.1w.tar.gz (SHA-256
 `cf3098950cb4d853ad95c0841f1f9c6d3dc102dccfcacd521d93925208b76ac8`), built by `tools/setup_toolchain.sh --with-1.1.1`.
 
 After linking, `tools/neutral_paths.py` overwrites any build folder path left in the binary, without changing lengths.
-Whoever distributes a binary should offer the OpenSSL archive next to it.
+Whoever distributes a binary should offer the OpenSSL archive and the recipe at that commit next to it.
 
 ## Privacy
 
@@ -144,6 +163,10 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 - M4A originals are converted. A downloaded album, playlist or Favorites list does not follow later changes on its own
   (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
   reach the server with the time of the report.
+- Lyrics: at most 512 KB and 5000 lines, UTF-8 only.
+- Statistics cover the last 10,000 plays on devices with 256 MB of memory, 50,000 on the others. Listening time is an
+  estimate (plays times length). Plays made offline may be missing from the server's history.
+- Download search finds a song by its album artist only if the album was downloaded.
 - Ratings need the server: without it the change is refused, not queued. A downloaded track shows offline the rating it
   had when downloaded.
 - "Go to artist" needs the server; "Go to album" without it only works if the whole album was downloaded.

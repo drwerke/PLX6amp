@@ -3,11 +3,13 @@
 #import "MPNowPlaying.h"
 #import "MPGoTo.h"
 #import "MPImages.h"
+#import "MPLyrics.h"
 #import "MPPlayback.h"
 #import "MPPlaylists.h"
 #import "MPRating.h"
 #import "MPRow.h"
 #import "MPSleep.h"
+#import "MPSwipeCover.h"
 #import "MPTheme.h"
 
 #pragma mark - queue
@@ -100,7 +102,14 @@
 @end
 
 @implementation MPNowPlayingController {
-    UIImageView *_cover;
+    MPSwipeCover *_stage;
+    UIImageView *_cover;            // inside _stage
+    MPLyricsView *_lyricsView;      // shown in place of the artwork
+    MPLyrics *_lyrics;
+    NSString *_lyricsKey;           // track whose lyrics were asked for
+    BOOL _lyricsOn, _lyricsPending, _visible;
+    NSTimer *_lyricsTimer;
+    UIBarButtonItem *_queueItem, *_lyricsItem;
     UILabel *_title, *_artist, *_elapsed, *_total, *_info;
     UISlider *_slider;
     UIButton *_play, *_prev, *_next, *_shuffle, *_repeat;
@@ -144,11 +153,23 @@
     [super viewDidLoad];
     self.view.backgroundColor = MPBackColor();
     self.navigationItem.leftBarButtonItem = MPIconItem(@"down", self, @selector(close));
-    self.navigationItem.rightBarButtonItem = MPIconItem(@"queue", self, @selector(queue));
-    _cover = [UIImageView new];
-    _cover.backgroundColor = MPRowColor();
-    _cover.contentMode = UIViewContentModeCenter;
-    [self.view addSubview:_cover];
+    _queueItem = MPIconItem(@"queue", self, @selector(queue));
+    _lyricsItem = MPIconItem(@"lyrics", self, @selector(toggleLyrics));
+    self.navigationItem.rightBarButtonItem = _queueItem;
+    _stage = [[MPSwipeCover alloc] initWithFrame:CGRectZero];
+    _stage.accessibilityLabel = L(@"ax.cover");
+    _stage.accessibilityHint = L(@"ax.cover.hint");
+    _cover = _stage.cover;
+    [self.view addSubview:_stage];
+    _lyricsView = [[MPLyricsView alloc] initWithFrame:CGRectZero];
+    _lyricsView.hidden = YES;
+    [self.view addSubview:_lyricsView];
+    __weak MPNowPlayingController *weak = self;
+    _stage.neighbour = ^(int dir) { return [[MPPlayback shared] neighbourTrack:dir]; };
+    _stage.go = ^(int dir) { if (dir > 0) [weak next]; else [weak prev]; };
+    _stage.tap = ^{ [weak openLyrics]; };
+    _lyricsView.close = ^{ [weak toggleLyrics]; };
+    _lyricsView.seek = ^(long long ms) { [weak seekToLine:ms]; };
     _title = MPLabel(CGRectZero, 17, YES, MPTextColor());
     _artist = MPLabel(CGRectZero, 13, NO, MPSubColor());
     _title.textAlignment = _artist.textAlignment = NSTextAlignmentCenter;
@@ -199,8 +220,11 @@
     CGFloat side = MIN(w - 24, h - 168);
     if (side < 80) side = 80;
     CGFloat spare = MAX(0, h - 168 - side);
-    _cover.frame = CGRectMake(floor((w - side) / 2), floor(8 + spare / 4), side, side);
-    CGFloat y = CGRectGetMaxY(_cover.frame) + floor(spare / 4) + 6;
+    _stage.frame = CGRectMake(0, floor(8 + spare / 4), w, side);
+    [_stage layoutIfNeeded];
+    CGFloat textWidth = MIN(w - 24, 560);
+    _lyricsView.frame = CGRectMake(floor((w - textWidth) / 2), _stage.frame.origin.y, textWidth, side);
+    CGFloat y = CGRectGetMaxY(_stage.frame) + floor(spare / 4) + 6;
     _title.frame = CGRectMake(50, y, w - 100, 22);
     _artist.frame = CGRectMake(50, y + 22, w - 100, 17);
     _heart.frame = CGRectMake(floor((w - MIN(w, 480)) / 2) + 4, y - 2, 44, 44);
@@ -226,6 +250,8 @@
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPQueueChanged object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPRatingChanged object:nil];
     _ratedKey = nil;
+    _lyricsKey = nil;
+    _visible = YES;
     _timer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
     [self refresh];
@@ -237,6 +263,8 @@
     [[NSNotificationCenter defaultCenter] removeObserver:self];
     [_timer invalidate];
     _timer = nil;
+    _visible = NO;
+    [self followLyrics];
 }
 
 - (void)refresh
@@ -273,6 +301,7 @@
     [_repeat setImage:MPIcon(r == 2 ? @"repeat1" : @"repeat", 24, r ? MPAccentColor() : MPSubColor()) forState:UIControlStateNormal];
     NSString *thumb = [t objectForKey:@"thumb"];
     CGFloat side = _cover.bounds.size.width;
+    _stage.thumb = thumb;
     if (side > 0 && ![thumb isEqualToString:_thumb]) {
         _thumb = [thumb copy];
         _cover.image = MPIcon(@"disc", 90, [UIColor colorWithWhite:0.32 alpha:1]);
@@ -282,6 +311,77 @@
             if (me && img && [me->_thumb isEqualToString:thumb]) me->_cover.image = img;
         }];
     }
+    [self refreshLyrics:t];
+}
+
+#pragma mark - lyrics
+
+// asked once per track, and only while this screen is in front of the user
+- (void)refreshLyrics:(NSDictionary *)t
+{
+    BOOL seen = _visible && [UIApplication sharedApplication].applicationState == UIApplicationStateActive;
+    NSString *key = t ? [NSString stringWithFormat:@"%@/%@", [t objectForKey:@"sid"], [t objectForKey:@"k"]] : nil;
+    if (!key || ![key isEqualToString:_lyricsKey]) {
+        _lyrics = nil;
+        _lyricsKey = nil;
+        _lyricsPending = NO;
+        if (key && seen) {
+            _lyricsKey = key;
+            _lyricsPending = YES;
+            __weak MPNowPlayingController *weak = self;
+            [MPLyrics load:t done:^(MPLyrics *l) {
+                MPNowPlayingController *me = weak;
+                if (!me || ![me->_lyricsKey isEqualToString:key]) return;
+                me->_lyrics = l;
+                me->_lyricsPending = NO;
+                [me showLyrics];
+            }];
+        }
+    }
+    [self showLyrics];
+}
+
+- (void)showLyrics
+{
+    _stage.hidden = _lyricsOn;
+    _lyricsView.hidden = !_lyricsOn;
+    if (_lyricsOn)
+        [_lyricsView show:_lyrics message:_lyrics ? nil : _lyricsPending ? L(@"lyrics.loading") : L(@"lyrics.none")];
+    else [_lyricsView show:nil message:nil];
+    // the button is there when there is something to show, or to go back to the artwork
+    BOOL button = _lyrics || _lyricsOn;
+    if (button != ([self.navigationItem.rightBarButtonItems count] > 1))
+        self.navigationItem.rightBarButtonItems = [NSArray arrayWithObjects:_queueItem, button ? _lyricsItem : nil, nil];
+    [self followLyrics];
+}
+
+// a faster timer only while timed lines are on screen
+- (void)followLyrics
+{
+    BOOL want = _visible && _lyricsOn && _lyrics && _lyrics.lines->timed;
+    if (want && !_lyricsTimer) {
+        _lyricsTimer = [NSTimer timerWithTimeInterval:0.2 target:self selector:@selector(lyricsTick) userInfo:nil repeats:YES];
+        [[NSRunLoop mainRunLoop] addTimer:_lyricsTimer forMode:NSRunLoopCommonModes];
+        [self lyricsTick];
+    } else if (!want && _lyricsTimer) {
+        [_lyricsTimer invalidate];
+        _lyricsTimer = nil;
+    }
+}
+
+- (void)lyricsTick
+{
+    if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive)
+        [_lyricsView position:[[MPPlayback shared] positionMs]];
+}
+
+- (void)toggleLyrics { _lyricsOn = !_lyricsOn; [self showLyrics]; }
+- (void)openLyrics { if (_lyrics) [self toggleLyrics]; }
+- (void)seekToLine:(long long)ms
+{
+    [[MPPlayback shared] seekTo:ms];
+    [self refresh];
+    [self lyricsTick];
 }
 
 - (void)dragStart { _dragging = YES; }

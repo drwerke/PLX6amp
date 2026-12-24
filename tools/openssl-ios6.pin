@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 PLX6amp contributors
+# The OpenSSL 3.5 recipe this repository builds with. The only place where it is fixed: always a full commit, never a
+# branch or a tag (this one was tagged v3.5.10-1). Read by tools/openssl_ios6.sh.
+OPENSSL_IOS6_URL=https://github.com/drwerke/openssl-ios6.git
+OPENSSL_IOS6_COMMIT=c4539bd54734f534387d50ee0cf5b092d24cb69e

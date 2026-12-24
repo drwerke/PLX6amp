@@ -7,16 +7,25 @@ o sponsorizzato da Plex. Il documento completo è [README.md](README.md) (ingles
     make check                          # controlli sul pacchetto, sulle lingue e sui dati personali
     tools/phone_install.sh root@INDIRIZZO_DISPOSITIVO
 
+OpenSSL si costruisce con la ricetta di [openssl-ios6](https://github.com/drwerke/openssl-ios6), al commit completo
+fissato in `tools/openssl-ios6.pin`: la scarica `tools/setup_toolchain.sh` (senza rete: `OPENSSL_IOS6_DIR=/cartella` con
+una copia locale di quel commit). Per i test sul PC: `tools/openssl_ios6.sh host asan`, poi `make test`.
+
 La 0.4.0 (2026-12-24) è una **pre-release**, provata solo su un iPhone 3GS con iOS 6.1.6. Fatto con la 0.4.0: circa 40
 minuti di FLAC, in gran parte a schermo bloccato, senza interruzioni, errori né crash; RAM 15-16,5 MB (17,2 con
 equalizzatore e dissolvenza); decodifica 5-9% di CPU secondo il brano, equalizzatore circa 9%; una dissolvenza miscelata
-in 245 ms; primo collegamento locale 70-98 ms, ripresi circa 35 ms; `tools/ssltest.c` con risultati identici al PC (148
+in 245 ms; primo collegamento locale 70-98 ms, ripresi circa 35 ms; `ssltest` (il programma di prova della ricetta di OpenSSL) con risultati identici al PC (148
 certificati, 8 connessioni TLS 1.3); un ascolto conta una riproduzione sul server. Accesso, FLAC diretto, casuale globale
 e uso fuori casa erano già stati provati con versioni precedenti.
 
-**Mai provati su dispositivo:** download offline, modifica delle playlist, indice alfabetico, generi e decenni,
-livellamento del volume, voti, timer di spegnimento, conversione MP3 nella forma attuale, 0.4.0 su rete mobile, iPad e
-armv7s. Il messaggio mostrato premendo play mentre il server è ancora in ricerca è solo compilato.
+Download provati sul 3GS: scaricamento e ascolto senza rete. Su un iPad 4 (iOS 6.1.3, armv7s) una sola breve sessione con la
+0.4.0: accesso, collegamento locale e ascolto, senza crash.
+
+La 0.5.0 è stata solo aperta sul 3GS per circa un minuto, con ascolto FLAC e senza crash.
+
+**Non ancora confermati su dispositivo:** tutte le novità della 0.5.0 (testi, scorrimento della copertina, ricerca nei download,
+cronologia e statistiche; le risposte del server vero sono in parte ipotesi), modifica delle playlist, indice alfabetico, generi e decenni,
+livellamento del volume, voti, timer di spegnimento, conversione MP3 nella forma attuale, uso su rete mobile dalla 0.4.0 in poi. Il messaggio mostrato premendo play mentre il server è ancora in ricerca è solo compilato.
 
 ## Prove sul telefono (prima il 3GS, in ordine di rischio)
 
@@ -71,3 +80,14 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 4. Togli la rete e prova a rimuovere o spostare un brano: deve comparire l'errore e tornare l'ordine di prima.
 5. Playlist scaricata: modificala e scegli «Aggiorna download».
 6. Generi e Decenni: elenco, album, «Casuale»; chiudi e riapri l'app, il casuale deve riprendere.
+
+### 0.5.0: testi, copertina, ricerca nei download, cronologia (tutte da fare)
+
+1. In riproduzione, brani con `.lrc`, con `.txt` e senza testo: riga evidenziata, scorrimento a mano (riprende dopo 4 s),
+   tocco su una riga; anche con MP3 convertito e, per un brano scaricato, senza rete.
+2. Copertina trascinata di lato: inizio e fine della coda, dopo 3 s (riavvia il brano), casuale, ripetizione, cursore.
+3. Scaricati: scrivere nel campo di ricerca (la tastiera resta), accenti e più parole, poi riproduci, coda, rimuovi.
+4. Cerca in modalità aereo e al ritorno della rete; anche con il server spento e il Wi-Fi attivo.
+5. Cronologia: solo i propri ascolti, giorni e orari giusti; un ascolto fatto senza rete compare?
+6. Statistiche: quattro periodi, tempo di lettura, RAM, annullamento, riapertura senza rete.
+7. Tutto anche su iPad nei due orientamenti.

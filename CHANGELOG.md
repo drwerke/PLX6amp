@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.5.0 (2026-12-24, pre-release)
+
+The C code behind the new screens passes the host tests. On a device (iPhone 3GS) this version has only been opened for
+about a minute, without crashes; the new features are not confirmed yet.
+
+- Lyrics in "Now playing", from the server only (LRC or plain text): the current line is highlighted and followed, a tap on
+  a line seeks there. Kept with the downloads, whose format does not change.
+- Swipe the artwork to change track.
+- Search in the downloads (artists, albums, playlists, songs), ignoring case and accents; "Search" shows these results
+  when the server cannot be reached.
+- History: plays by day, and statistics (7 days, 30 days, 12 months, all time) from the server's history.
+- Without the server, a downloaded track whose file is missing is skipped.
+- Demonstration server: lyrics and playback history.
+- The recipe that builds OpenSSL 3.5 is no longer copied here: it comes from
+  [openssl-ios6](https://github.com/drwerke/openssl-ios6) at the commit fixed in `tools/openssl-ios6.pin`
+  (`tools/openssl_ios6.sh`; `OPENSSL_IOS6_DIR` for a local copy). `tools/openssl3/` and `tools/ssltest.c` are gone.
+- The library for the tests on the computer is now built with `tools/openssl_ios6.sh host asan`, in
+  `toolchain/ossl3-build/host/asan`.
+
 ## 0.4.0 (2026-12-24, pre-release)
 
 Includes everything listed under 0.3.0, which was never published. Tried on an iPhone 3GS with iOS 6.1.6; downloads,

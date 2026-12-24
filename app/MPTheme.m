@@ -104,6 +104,10 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
         CGContextFillRect(c, CGRectMake(27, 6, 10, 20));
         CGContextFillRect(c, CGRectMake(63, 6, 10, 20));
         for (int i = 0; i < 6; i++) CGContextFillRect(c, CGRectMake(26 + 18 * (i % 3), 49 + 18 * (i / 3), 12, 10));
+    } else if ([n isEqualToString:@"clock"]) {
+        CGContextSetLineWidth(c, 9);
+        CGContextStrokeEllipseInRect(c, CGRectMake(10, 10, 80, 80));
+        const CGFloat a[] = { 50, 28, 50, 52, 68, 60 }; MPLineTo(c, a, 3);
     } else if ([n isEqualToString:@"queue"]) {
         for (int i = 0; i < 3; i++) {
             CGContextFillRect(c, CGRectMake(30, 19 + 26 * i, 62, 10));
@@ -118,6 +122,9 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
             const CGFloat t[] = { 50 + 30 * cos(a), 50 + 30 * sin(a), 50 + 41 * cos(a), 50 + 41 * sin(a) };
             MPLineTo(c, t, 2);
         }
+    } else if ([n isEqualToString:@"lyrics"]) {
+        static const CGFloat w[] = { 64, 82, 52, 72 };
+        for (int i = 0; i < 4; i++) CGContextFillRect(c, CGRectMake(50 - w[i] / 2, 14 + 21 * i, w[i], 10));
     } else if ([n isEqualToString:@"more"]) {
         for (int i = 0; i < 3; i++) CGContextFillEllipseInRect(c, CGRectMake(10 + 32 * i, 42, 16, 16));
     } else if ([n isEqualToString:@"download"]) {
