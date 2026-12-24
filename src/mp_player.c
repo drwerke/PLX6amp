@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 PLX6amp contributors */
 #include "mp_player.h"
+#include "mp_fmt.h"
 #include "mp_xfade.h"
 #include "tgl_resample.h"
 #include "tgl_ring.h"
@@ -33,11 +34,23 @@ struct mp_player {
     long long first_ms;
     /* shared with the callback: atomics only */
     int primed, done;
-    uint32_t underruns;
+    uint32_t underruns, under_total;
+    int first_ms_out;                   /* mp_status.first_ms */
+    long long start_us;                 /* set while the audio is stopped */
+    long long last_us, block_us;        /* callback only: when it last ran and how long that block lasts */
+    uint32_t late_calls, late_max_ms;
+    /* heads */
+    mp_head_fn head_fn;
+    void *head_ctx;
+    long long tap_us;
+    int fresh;                          /* the next item of the thread is the one the user asked for */
+    int measure, resolve_ms;            /* decoding thread: wait_ms still to be published */
     /* shared between decoder and interface: under the mutex (never in the callback) */
     pthread_mutex_t mu;
     struct mp_mark {
         uint32_t pos; int item; long long base_ms;
+        int mode, mode2;           /* how it was opened; again from pos2 if opened another way on the way */
+        uint32_t pos2;
         mp_tail before;            /* the previous track, to come back here */
         int wanted;                /* a crossfade was called for */
         uint32_t xpos, xlen;       /* samples rewritten by it, and their original values */
@@ -123,7 +136,7 @@ static int pause_ms(mp_player *p, int ms)
     return !stop_requested(p);
 }
 
-enum { T_OK, T_FAIL, T_NET, T_STOP };
+enum { T_OK, T_FAIL, T_NET, T_STOP, T_STALE };
 
 static long long now_us(void)
 {
@@ -313,35 +326,60 @@ static void late_tags(mp_player *p, const mp_track *t, int item, uint32_t seg, m
     pthread_mutex_unlock(&p->mu);
 }
 
+/* what is about to be decoded was opened as `mode`. The track that follows is opened long before it is heard, so
+ * the note stays with its place in the ring. */
+static void note_mode(mp_player *p, int mode)
+{
+    pthread_mutex_lock(&p->mu);
+    if (p->nmarks) {
+        struct mp_mark *m = &p->mark[p->nmarks - 1];
+        if (!m->mode || p->ring.head == m->pos) { m->mode = mode; m->mode2 = 0; }     /* nothing heard the old way */
+        else if (mode != (m->mode2 ? m->mode2 : m->mode)) { m->mode2 = mode; m->pos2 = p->ring.head; }
+    }
+    pthread_mutex_unlock(&p->mu);
+}
+
 /* one request: open, seek, decode. *got_ms = audio produced. 1 in *again = redo with the fallback format */
-static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, long long *got_ms, int *again, int *err, int *status)
+static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, int fresh, char *failed,
+                       long long *got_ms, int *again, int *err, int *status)
 {
     mp_stream s;
     mp_netinfo info;
     void *dec = NULL;
     tgl_resampler *rl = NULL, *rr = NULL;
     int16_t in[BLOCK * 2], mono[BLOCK], *out = NULL, *l = NULL, *r = NULL;
-    int rate = 0, n = 0, max_out = 0, i, res = T_FAIL;
+    int rate = 0, n = 0, max_out = 0, i, res = T_FAIL, decoded = 0;
     long long cpu = thread_cpu_us(), frames_out = 0, discard = 0;
     mp_rg rg;
     uint32_t seg, enough;
     int late;
 
     *got_ms = 0; *again = 0; *err = MP_E_PROTO; *status = 0;
-    if (!mp_stream_open(&s, p->cfg, t->url, t->headers, &p->cancel, &info)) {
+    mp_head *head = NULL;
+    if (fresh && p->head_fn && !start_ms && !t->at_offset && !t->positioned && !t->file_off)
+        head = p->head_fn(p->head_ctx, t->url);
+    if (head) {
+        mp_stream_open_head(&s, p->cfg, t->url, t->headers, &p->cancel, head);
+        pthread_mutex_lock(&p->mu);
+        p->st.prepared = 1;
+        pthread_mutex_unlock(&p->mu);
+    } else if (!mp_stream_open(&s, p->cfg, t->url, t->headers, &p->cancel, &info)) {
         if (stop_requested(p)) return T_STOP;
         *err = info.err ? info.err : MP_E_PROTO;
         *status = info.status;
-        if (t->fallback && info.status) *again = 1;
+        /* a busy server says nothing against the format on trial: the same one is asked again */
+        if (t->fallback && info.status && (!t->trial[0] || mp_fmt_weight(info.status) != MP_FMT_PASSING)) *again = 1;
         return mp_err_is_network(info.err) ? T_NET : T_FAIL;
     }
     if (t->file_off > 0 && !mp_stream_seek(&s, t->file_off)) goto out;
     dec = t->codec->open(&s, &rate);
     if (!dec || (start_ms > 0 && !t->at_offset && !t->positioned && (!t->codec->seek || !t->codec->seek(dec, start_ms)))) {
-        if (mp_err_is_network(s.err)) { *err = s.err; res = T_NET; }
-        else if (t->fallback) *again = 1;
+        if (s.stale) res = T_STALE;
+        else if (mp_err_is_network(s.err)) { *err = s.err; res = T_NET; }
+        else if (t->fallback) { *again = 1; *status = 200; }
         goto out;
     }
+    note_mode(p, t->mode);
     if (t->at_offset) discard = start_ms % 1000 * MP_RATE / 1000;    /* the requested offset is in whole seconds */
     if (t->positioned) discard = t->skip_ms * MP_RATE / 1000;
     if (rate != MP_RATE) {
@@ -373,6 +411,11 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
     while (!stop_requested(p) && (n = t->codec->read(dec, in, BLOCK)) > 0) {
         const int16_t *src = in;
         int frames = n;
+        if (!decoded) {             /* at the first sound, not at the end: the listener may skip long before */
+            decoded = 1;
+            if (t->trial[0]) mp_fmt_ok(t->trial);
+            if (failed[0]) { mp_fmt_fail(failed, mp_fmt_weight(t->trial_status)); failed[0] = 0; }
+        }
         if (rl) {
             int a, b;
             for (i = 0; i < n; i++) mono[i] = in[2 * i];
@@ -393,6 +436,7 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
             p->st.cpu_us += now - cpu > p->mixed_us ? now - cpu - p->mixed_us : 0;
             p->mixed_us = 0;
             p->st.audio_us += (long long)frames * 1000000 / MP_RATE;
+            if (p->measure && s.wait_ms >= 0) { p->st.wait_ms = p->resolve_ms + s.wait_ms; p->measure = 0; }
             pthread_mutex_unlock(&p->mu);
             cpu = now;
         }
@@ -406,7 +450,11 @@ static int decode_once(mp_player *p, mp_track *t, int item, long long start_ms, 
         else { job_free(p); p->job.state = XF_ARMED; }          /* nothing yet: the retry can still fade */
     }
     *got_ms = frames_out * 1000 / MP_RATE;
+    /* opened but silent (not at the very end of the track, where there may be nothing left) */
+    if (!stop_requested(p) && t->trial[0] && !decoded && !mp_err_is_network(s.err) &&
+        (!t->duration_ms || start_ms < t->duration_ms - 2000)) { *again = 1; *status = 200; }
     if (stop_requested(p)) res = T_STOP;
+    else if (s.stale) res = T_STALE;
     else if (n < 0 || s.err) {
         *err = s.err ? s.err : MP_E_PROTO;
         *status = s.status;
@@ -423,22 +471,39 @@ out:
     return res;
 }
 
-static int play_item(mp_player *p, mp_track *t, int item, long long pos)
+static int play_item(mp_player *p, mp_track *t, int item, long long pos, int fresh)
 {
-    int attempt = 0, tries = 0, resuming = 0;
+    int attempt = 0, tries = 0, resuming = 0, no_trial = 0, trial_status = 0;
+    char failed[sizeof ((mp_track *)0)->trial] = "";      /* server whose AAC just failed, until the other format is heard */
     for (;;) {
         long long got = 0;
         int r, again = 0, err = MP_E_PROTO, status = 0, cut;
         memset(t, 0, sizeof *t);
+        t->no_trial = no_trial;
+        t->trial_status = trial_status;
         set_opening(p, 1);
+        /* the user is waiting: whatever is being fetched in advance gives way */
+        if (fresh && p->head_fn) p->head_fn(p->head_ctx, NULL);
+        long long asked = now_us();
         r = p->resolve(p->ctx, item, pos, attempt, t, &p->cancel);
         if (stop_requested(p)) return T_STOP;
         if (r == -2) { r = T_NET; err = MP_E_CONNECT; }
         else if (r != 1) r = T_FAIL;
         else {
-            r = decode_once(p, t, item, pos, &got, &again, &err, &status);
+            p->resolve_ms = (int)((now_us() - asked) / 1000);
+            r = decode_once(p, t, item, pos, fresh, failed, &got, &again, &err, &status);
             if (r == T_STOP) return r;
-            if (again && attempt < 2) { attempt++; continue; }
+            /* the head did not fit what the server has now: ordinary opening, from the point reached */
+            if (r == T_STALE) { fresh = 0; pos += got; continue; }
+            if (again && attempt < 2) {
+                if (t->trial[0]) {
+                    memcpy(failed, t->trial, sizeof t->trial);
+                    no_trial = 1;
+                    trial_status = status;
+                }
+                attempt++;
+                continue;
+            }
             if (resuming && got > 0) add_resumes(p, 1);
         }
         /* transcoded stream ended long before the track (session closed by the server): it counts as a drop */
@@ -492,7 +557,11 @@ static void *run(void *arg)
         pthread_mutex_unlock(&p->mu);
         p->newtrack = 1;
         p->has_seg = 0;
-        r = play_item(p, t, item, ms);
+        int fresh = p->fresh;
+        p->fresh = 0;
+        p->measure = fresh;
+        r = play_item(p, t, item, ms, fresh);
+        p->measure = 0;
         set_opening(p, 0);
         job_free(p);
         if (r == T_OK && p->has_seg && p->ring.head != at) {
@@ -598,6 +667,7 @@ mp_player *mp_player_new(const mp_net_cfg *cfg, mp_resolve_fn resolve, mp_next_f
     p->prime = (uint32_t)((long long)prime_ms * MP_RATE / 1000 * 2);
     if (p->prime > ring_pow2 / 2) p->prime = ring_pow2 / 2;
     p->st.item = -1;
+    p->first_ms_out = -1;
     p->keep_item = -1;
     mp_gain_init(&p->gain);
     mp_eq_init(&p->eq);
@@ -630,6 +700,12 @@ int mp_player_start(mp_player *p, int item, long long start_ms)
     p->underruns = 0;
     memset(&p->st, 0, sizeof p->st);
     p->st.item = -1;
+    p->st.wait_ms = -1;
+    p->first_ms_out = -1;
+    p->start_us = p->tap_us ? p->tap_us : now_us();
+    p->tap_us = 0;
+    p->last_us = 0;
+    p->fresh = 1;
     return spawn(p, item, start_ms > 0 ? start_ms : 0);
 }
 
@@ -643,8 +719,26 @@ void mp_player_free(mp_player *p)
     free(p);
 }
 
+void mp_player_set_heads(mp_player *p, mp_head_fn take, void *ctx) { p->head_fn = take; p->head_ctx = ctx; }
+void mp_player_tap(mp_player *p) { p->tap_us = now_us(); }
+void mp_player_clock_reset(mp_player *p) { p->last_us = 0; }
+
+/* a gap of more than twice the previous block, plus some slack: the system could not call in time */
+static void clock_call(mp_player *p, long long now, int frames)
+{
+    if (p->last_us && now - p->last_us > 2 * p->block_us + 20000) {
+        uint32_t ms = (uint32_t)((now - p->last_us) / 1000);
+        __atomic_fetch_add(&p->late_calls, 1, __ATOMIC_RELAXED);
+        if (ms > __atomic_load_n(&p->late_max_ms, __ATOMIC_RELAXED)) __atomic_store_n(&p->late_max_ms, ms, __ATOMIC_RELAXED);
+    }
+    p->last_us = now;
+    p->block_us = (long long)frames * 1000000 / MP_RATE;
+}
+
 void mp_player_render(mp_player *p, int16_t *out, int frames)
 {
+    long long now = now_us();
+    clock_call(p, now, frames);
     uint32_t want = (uint32_t)frames * 2, got = 0;
     int done = __atomic_load_n(&p->done, __ATOMIC_ACQUIRE);
     if (!__atomic_load_n(&p->primed, __ATOMIC_RELAXED)) {
@@ -654,8 +748,11 @@ void mp_player_render(mp_player *p, int16_t *out, int frames)
         uint32_t tail = p->ring.tail, may = mp_gain_limit(&p->gain, tail, want);
         got = tgl_ring_read(&p->ring, out, may);
         mp_gain_apply(&p->gain, out, got, tail);
+        if (got && __atomic_load_n(&p->first_ms_out, __ATOMIC_RELAXED) < 0)
+            __atomic_store_n(&p->first_ms_out, (int)((now - p->start_us) / 1000), __ATOMIC_RELAXED);
         if (got < may && !done) {          /* the network cannot keep up: silence, and buffer again */
             __atomic_fetch_add(&p->underruns, 1, __ATOMIC_RELAXED);
+            __atomic_fetch_add(&p->under_total, 1, __ATOMIC_RELAXED);
             __atomic_store_n(&p->primed, 0, __ATOMIC_RELAXED);
         }
     }
@@ -670,10 +767,12 @@ void mp_player_status(mp_player *p, mp_status *st)
     int i, done = __atomic_load_n(&p->done, __ATOMIC_ACQUIRE);
     pthread_mutex_lock(&p->mu);
     *st = p->st;
-    st->item = -1; st->position_ms = 0;
+    st->item = -1; st->position_ms = 0; st->mode = 0;
     i = audible(p, tail);
     if (i >= 0) {
+        const struct mp_mark *m = &p->mark[i];
         st->item = p->mark[i].item;
+        st->mode = m->mode2 && (int32_t)(tail - m->pos2) >= 0 ? m->mode2 : m->mode;
         st->position_ms = p->mark[i].base_ms + (long long)((tail - p->mark[i].pos) / 2) * 1000 / MP_RATE;
     }
     pthread_mutex_unlock(&p->mu);
@@ -681,6 +780,10 @@ void mp_player_status(mp_player *p, mp_status *st)
     st->buffering = !done && !__atomic_load_n(&p->primed, __ATOMIC_RELAXED);
     st->buffered_ms = (uint32_t)((long long)(avail / 2) * 1000 / MP_RATE);
     st->underruns = __atomic_load_n(&p->underruns, __ATOMIC_RELAXED);
+    st->underruns_total = __atomic_load_n(&p->under_total, __ATOMIC_RELAXED);
+    st->first_ms = __atomic_load_n(&p->first_ms_out, __ATOMIC_RELAXED);
+    st->late_calls = __atomic_load_n(&p->late_calls, __ATOMIC_RELAXED);
+    st->late_max_ms = __atomic_load_n(&p->late_max_ms, __ATOMIC_RELAXED);
     st->eq_us = __atomic_load_n(&p->eq.cost_ns, __ATOMIC_RELAXED) / 1000;
     st->eq_audio_us = (long long)__atomic_load_n(&p->eq.cost_frames, __ATOMIC_RELAXED) * 1000000 / MP_RATE;
 }

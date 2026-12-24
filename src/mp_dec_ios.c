@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 PLX6amp contributors */
 #include "mp_ios.h"
+#include "mp_fmt.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@ typedef struct {
     AudioConverterRef conv;
     AudioStreamBasicDescription in;
     int eof, failed, channels;
+    int adts;                                    /* the stream must start as ADTS (AAC converted by the server) */
     unsigned char q[QCAP];                       /* MP3 packets waiting */
     AudioStreamPacketDescription pd[QPKT];
     UInt32 qbytes, qpkts, qused;                 /* qused: already handed to the converter */
@@ -90,6 +92,10 @@ static void feed(mp3_dec *d)
     size_t n = mp_stream_read(d->s, buf, sizeof buf);
     d->qpkts = d->qused = d->qbytes = 0;
     if (n < sizeof buf) d->eof = 1;
+    if (d->adts) {                              /* checked once: something else must not be taken for AAC */
+        d->adts = 0;
+        if (!mp_fmt_is_adts(buf, n)) { d->failed = 1; return; }
+    }
     mp_rgscan_push(&d->scan, buf, n);
     if (n && AudioFileStreamParseBytes(d->fs, (UInt32)n, buf, 0)) d->failed = 1;
 }
@@ -102,11 +108,12 @@ static void mp3_close(void *v)
     free(d);
 }
 
-static void *open_type(mp_stream *s, int *rate, AudioFileTypeID type)
+static void *open_type(mp_stream *s, int *rate, AudioFileTypeID type, int adts)
 {
     mp3_dec *d = calloc(1, sizeof *d);
     if (!d) return NULL;
     d->s = s;
+    d->adts = adts;
     mp_rgscan_init(&d->scan);
     if (AudioFileStreamOpen(d, on_property, on_packets, type, &d->fs)) { free(d); return NULL; }
     long long from = s->off;
@@ -143,11 +150,13 @@ static int mp3_read(void *v, int16_t *out, int frames)
 
 static const mp_rg *mp3_gain(void *v) { return &((mp3_dec *)v)->scan.rg; }
 
-static void *mp3_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileMP3Type); }
-static void *aac_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileAAC_ADTSType); }
+static void *mp3_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileMP3Type, 0); }
+static void *aac_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileAAC_ADTSType, 0); }
+static void *conv_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileAAC_ADTSType, 1); }
 /* M4A: streamed only if the index precedes the data, otherwise opening fails and the server converts */
-static void *m4a_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileM4AType); }
+static void *m4a_open(mp_stream *s, int *rate) { return open_type(s, rate, kAudioFileM4AType, 0); }
 
 const mp_codec mp_codec_mp3 = { mp3_open, mp3_read, mp3_close, NULL, mp3_gain };
 const mp_codec mp_codec_aac = { aac_open, mp3_read, mp3_close, NULL, mp3_gain };
+const mp_codec mp_codec_aac_conv = { conv_open, mp3_read, mp3_close, NULL, mp3_gain };
 const mp_codec mp_codec_m4a = { m4a_open, mp3_read, mp3_close, NULL, mp3_gain };

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.6.2 (2026-12-24, pre-release)
+
+Tried briefly on an iPhone 3GS: a real server converted to AAC at 320 and 192 kbps and the phone played it.
+
+- Settings: compressed format, MP3 (default) or AAC, used when the server converts. If the server cannot send AAC the app
+  asks for MP3. Downloads stay MP3.
+- New 256 kbps quality, for listening and for downloads.
+
+## 0.6.1 (2026-12-24, not released on its own)
+
+Tried briefly on an iPhone 3GS, without crashes or interruptions.
+
+- "Prepare the next track" (on by default): its first seconds are fetched in advance, so that "next" starts even when the
+  server is busy. At most 512 KB of memory, 1.5 MB on devices with more; original files only, never on a mobile network.
+- "The server is responding slowly…" after 5 seconds without sound.
+- Fixed: the format shown is that of the track being heard, not what the quality setting would give now.
+- Diagnostics: time to the first sound, server answer time, late audio callbacks, buffer underruns of the whole session.
+- Alphabet index: one request less.
+
 ## 0.6.0 (2026-12-24, pre-release)
 
 On a device this version has only been opened briefly on an iPhone 3GS: the radio started from a real library, no crash.

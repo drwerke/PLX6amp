@@ -333,11 +333,11 @@ void MPDownloadActions(NSDictionary *item, UIViewController *from, void (^removi
 
 - (void)dealloc { if ([self isViewLoaded]) [[NSNotificationCenter defaultCenter] removeObserver:self.tableView]; }
 
-static const int kQualities[] = { 0, 320, 192, 128 };
+static const int kQualities[] = { 0, 320, 256, 192, 128 };
 static const int kLimits[] = { 250, 500, 1024, 2048, 4096 };
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 4; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? 4 : s == 1 ? 5 : s == 2 ? 1 : 2; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? (NSInteger)(sizeof kQualities / sizeof *kQualities) : s == 1 ? 5 : s == 2 ? 1 : 2; }
 
 - (NSString *)noteFor:(NSInteger)s
 {

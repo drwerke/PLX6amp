@@ -21,6 +21,7 @@ int mp_audio_start(mp_player *p)
     UInt32 slice = 4096;           /* with the screen locked iOS asks for large blocks */
     OSStatus st;
     mp_audio_stop();
+    mp_player_clock_reset(p);
     memset(&f, 0, sizeof f);
     f.mSampleRate = MP_RATE;
     f.mFormatID = kAudioFormatLinearPCM;

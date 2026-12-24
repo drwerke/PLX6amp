@@ -1,4 +1,4 @@
-# PLX6amp 0.6.0
+# PLX6amp 0.6.2
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -19,7 +19,7 @@ Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are 
 
 ## Status
 
-**0.6.0 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.6.2 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -42,13 +42,15 @@ Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, 
 0.5.0 has been opened on the 3GS with FLAC playback and no crash; the history was checked against a real server. Lyrics,
 statistics and the other new screens have been seen on the 3GS with the demonstration server only.
 
-0.6.0 has been opened briefly on the 3GS: the radio started from a real library and playback had no errors.
+0.6.0 to 0.6.2 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
+next track was used, a real server converted to MP3 and AAC at 320 and 192 kbps, no errors or crashes. RAM 15-17 MB.
 
-**Not confirmed on a device yet:** long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
+**Not confirmed on a device yet:** seeking in converted AAC and going from one
+AAC track to the next (0.6.2), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
 armv7s, the audio output picker (0.5.1), lyrics from a real server (how it answers is
 partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
-levelling, ratings, the sleep timer, MP3 conversion by the server in its current form, and use
+levelling, ratings, the sleep timer, and use
 on a mobile network since 0.4.0.
 
 ## Features
@@ -81,6 +83,9 @@ on a mobile network since 0.4.0.
 - Radio: endless playback of related tracks from a track, album, artist or genre, and optionally after the queue ends;
   without the server it uses the downloads.
 - Artist pages with the most played tracks, biography and similar artists, from your server only.
+- The start of the next track is prepared in advance (at most 512 KB, 1.5 MB with more memory; not on a mobile network;
+  can be turned off).
+- Conversions by the server in MP3 (default) or AAC, with fallback to MP3; downloads are converted to MP3 only.
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
@@ -180,6 +185,10 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
   (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
   reach the server with the time of the report.
 - Output latency is not compensated: on AirPlay and Bluetooth the position and timed lyrics run ahead of the sound.
+- The prepared start covers about 4 seconds of a typical FLAC, less than 2 of a high resolution one. It is not used for
+  converted streams, M4A files, or files with a very large embedded cover.
+- Converted AAC keeps the short silence added by the encoder at the start; HE-AAC is not handled.
+- Seeking in an original FLAC can take several seconds (0.8-6.4 s measured on the 3GS on the local network).
 - Radio goes by the metadata of the library, not by the sound: with poor metadata it falls back to the same years, then to
   the whole library. Offline it only knows artists and albums. "Add to queue" goes after the tracks already prepared.
 - Artist pages do not separate singles and compilations; "Most played" lists up to 100 tracks.

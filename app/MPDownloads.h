@@ -40,6 +40,7 @@ extern NSString *const MPDownloadsChanged;      // at most about once a second
 - (NSString *)statusText;
 - (BOOL)hasFailures;
 - (BOOL)networkReachable;
+- (BOOL)onCellular;
 
 // playback (any thread)
 - (BOOL)hasTrack:(NSDictionary *)track;

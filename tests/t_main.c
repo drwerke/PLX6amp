@@ -2,6 +2,7 @@
  * Copyright (C) 2026 PLX6amp contributors */
 /* Host test program for the C parts. */
 #include "mp_flac.h"
+#include "mp_fmt.h"
 #include "mp_net.h"
 #include "mp_player.h"
 #include "mp_queue.h"
@@ -20,10 +21,14 @@
 int gain_main(int argc, char **argv);    /* t_gain.c */
 int fx_main(void);                       /* t_fx.c */
 int fx_bench(void);
+int prep_main(int argc, char **argv);   /* t_prep.c */
+int fmt_main(void);                     /* t_fmt.c */
 
 static double now(void) { struct timeval t; gettimeofday(&t, NULL); return t.tv_sec + t.tv_usec / 1e6; }
 
-/* items 0..n-1; "off:URL" = fake transcoding (the address gets ?offset=seconds), "fb:URL" = with fallback */
+/* items 0..n-1; "off:URL" = fake transcoding (the address gets ?offset=seconds), "fb:URL" = with fallback,
+ * "aac:URL" = conversion with AAC on trial (URL/aac, then URL/mp3; the FLAC decoder stands for both),
+ * "orig:URL" = an original that does not open (URL/original) and is then converted like "aac:" */
 typedef struct { char **urls; int n; int skip; int resolves; char log[4096]; } queue;
 static int resolve(void *ctx, int i, long long start_ms, int attempt, mp_track *t, int *cancel)
 {
@@ -37,6 +42,18 @@ static int resolve(void *ctx, int i, long long start_ms, int attempt, mp_track *
         t->at_offset = 1;
         t->duration_ms = 20000;
         snprintf(t->url, sizeof t->url, "%s?offset=%lld", u + 4, start_ms / 1000);
+    } else if (!strncmp(u, "aac:", 4) || !strncmp(u, "orig:", 5)) {
+        const char *base = strchr(u, ':') + 1;      /* no duration: the short files are not taken for cut streams */
+        if (*u == 'o' && !attempt) {
+            t->fallback = 1;
+            snprintf(t->url, sizeof t->url, "%s/original", base);
+        } else {
+            int aac = !t->no_trial && !mp_fmt_refused("srv");
+            t->at_offset = 1;
+            t->mode = aac ? 2 : 1;
+            if (aac) { t->fallback = 1; snprintf(t->trial, sizeof t->trial, "srv"); }
+            snprintf(t->url, sizeof t->url, "%s/%s?offset=%lld", base, aac ? "aac" : "mp3", start_ms / 1000);
+        }
     } else if (!strncmp(u, "fb:", 3)) {
         t->fallback = !attempt;
         snprintf(t->url, sizeof t->url, "%s%s", u + 3, attempt ? "/a16" : "/nope");
@@ -240,7 +257,9 @@ int main(int argc, char **argv)
     int cancel = 0;
 
     if (argc >= 3 && !strcmp(argv[1], "gain")) return gain_main(argc, argv);
+    if (argc >= 3 && !strcmp(argv[1], "prep")) return prep_main(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "fx")) return argc > 2 ? fx_bench() : fx_main();
+    if (argc >= 2 && !strcmp(argv[1], "fmt")) return fmt_main();
     if (argc >= 2 && !strcmp(argv[1], "unit")) {
         tgl_ring r;
         pthread_t t;
@@ -384,9 +403,9 @@ int main(int argc, char **argv)
             usleep(real ? 1024 * 1000000 / MP_RATE : 1000);
         }
         if (strcmp(mode, "cancel")) {
-            printf("underruns=%u errors=%u last_err=%d status=%d resumes=%u net=%d item=%d final_ms=%lld log=%s\n",
+            printf("underruns=%u errors=%u last_err=%d status=%d resumes=%u net=%d item=%d final_ms=%lld log=%s refused=%d mode=%d\n",
                    st.underruns, st.track_errors, st.last_err, st.last_status, st.resumes, st.net_lost, st.item,
-                   st.position_ms, q.log);
+                   st.position_ms, q.log, mp_fmt_refused("srv"), st.mode);
             /* second start on the same engine, stopped halfway */
             mp_player_start(p, 0, 0);
             usleep(100000);

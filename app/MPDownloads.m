@@ -254,6 +254,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
 }
 
 - (BOOL)networkReachable { return !_reach || ([self flags] & kSCNetworkReachabilityFlagsReachable) != 0; }
+- (BOOL)onCellular { return ([self flags] & kSCNetworkReachabilityFlagsIsWWAN) != 0; }
 
 - (void)updateGate
 {
@@ -370,7 +371,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     if (![[t objectForKey:@"k"] isEqualToString:[NSString stringWithUTF8String:it->key]]) return -1;
     mp_track *tr = calloc(1, sizeof *tr);
     if (!tr) return 0;
-    int r = MPResolveTrack(t, srv, it->converted ? it->kbps ?: 320 : 0, it->converted ? 1 : 0, 0, _session, tr, cancel);
+    int r = MPResolveTrack(t, srv, it->converted ? it->kbps ?: 320 : 0, it->converted ? 1 : 0, 0, _session, nil, tr, cancel);
     if (r == 1 && !it->converted == !tr->at_offset) {
         strlcpy(out->url, tr->url, sizeof out->url);
         strlcpy(out->headers, tr->headers, sizeof out->headers);

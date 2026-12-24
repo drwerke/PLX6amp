@@ -153,8 +153,9 @@
     __weak MPIndexedController *weak = self;
     MPRunNet(^{
         NSArray *entries = nil;
-        // the specification names the endpoint "firstCharacters"; servers also answer to "firstCharacter"
-        for (NSString *name in [NSArray arrayWithObjects:@"firstCharacters", @"firstCharacter", nil]) {
+        // the specification names the endpoint "firstCharacters", but a real server answers 404 to that and serves
+        // "firstCharacter": that one first
+        for (NSString *name in [NSArray arrayWithObjects:@"firstCharacter", @"firstCharacters", nil]) {
             id json = MPRequest(@"server (index)", @"GET", [NSString stringWithFormat:@"%@/%@?type=%d", section, name, type],
                                 headers, 0, NULL, NULL);
             entries = MPArray(MPGet(MPGet(json, @"MediaContainer"), @"Directory"));

@@ -35,6 +35,13 @@ typedef struct {
     long long file_off, skip_ms;
     mp_rg rg;                  /* loudness known to the server: used for what the file does not say */
     char tags_url[1024];       /* converted stream: original FLAC whose header may be read for its tags ("" = none) */
+    int mode;                  /* the resolver's own note on what it opens (0 = none): see mp_status.mode */
+    /* AAC conversion on trial: the server it is asked to ("" = not one). If it fails for good or gives no audio,
+     * the track is asked again with no_trial set (needs fallback). */
+    char trial[128];
+    /* set by the engine before resolve, kept between the attempts at one track */
+    int no_trial;
+    int trial_status;          /* why: HTTP status of the failed attempt, 200 = no audio from the stream */
 } mp_track;
 
 /* Both are called on the decoding thread (next also from the interface, in mp_player_reschedule).
@@ -64,9 +71,22 @@ typedef struct {
     long long eq_us, eq_audio_us;   /* time spent equalising in the callback, and audio equalised */
     long long mix_us;          /* time spent mixing crossfades (decoding thread, part of neither of the above) */
     uint32_t fades;
+    /* about the last mp_player_start */
+    int first_ms;              /* from the start (or mp_player_tap) to the first sound, -1 = none yet */
+    int wait_ms;               /* time the server took to answer for that track, -1 = not asked or not yet */
+    int prepared;              /* 1 = it started from a head fetched in advance */
+    /* since the player exists */
+    uint32_t underruns_total;
+    uint32_t late_calls;       /* audio callbacks that came much later than the block before them lasts */
+    uint32_t late_max_ms;      /* longest such interval */
+    int mode;                  /* mp_track.mode of the audio being heard, 0 = not known yet */
 } mp_status;
 
 typedef struct mp_player mp_player;
+
+/* the head fetched in advance for url, handed over to the caller; NULL if there is none. With url NULL nothing is
+ * handed over: playback needs the network now, and a fetch still running must be abandoned. Decoding thread. */
+typedef mp_head *(*mp_head_fn)(void *ctx, const char *url);
 
 /* ring_pow2: int16 samples (2 per instant); prime_ms: how much to buffer before (re)starting */
 mp_player *mp_player_new(const mp_net_cfg *cfg, mp_resolve_fn resolve, mp_next_fn next, void *ctx, uint32_t ring_pow2,
@@ -78,6 +98,13 @@ int mp_player_start(mp_player *p, int item, long long start_ms);
 void mp_player_reschedule(mp_player *p);
 void mp_player_stop(mp_player *p);      /* audio must be stopped */
 void mp_player_free(mp_player *p);
+/* where heads come from. Only the track asked for by mp_player_start, from its beginning, uses one: tracks that
+ * follow on their own are opened as always. */
+void mp_player_set_heads(mp_player *p, mp_head_fn take, void *ctx);
+/* before mp_player_start, audio stopped: first_ms counts from now */
+void mp_player_tap(mp_player *p);
+/* before the audio output (re)starts: the pause is not a late callback */
+void mp_player_clock_reset(mp_player *p);
 void mp_player_render(mp_player *p, int16_t *out, int frames);   /* no locks, allocations or Objective-C */
 void mp_player_status(mp_player *p, mp_status *st);
 /* volume levelling: takes effect at once, with a short ramp. Also to be called when the queue order changes. */

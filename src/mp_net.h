@@ -38,6 +38,10 @@ mp_http *mp_http_open(const mp_net_cfg *cfg, const char *method, const char *url
 long mp_http_read(mp_http *h, void *buf, size_t n);
 long long mp_http_length(const mp_http *h);      /* Content-Length, -1 if unknown */
 int mp_http_chunked(const mp_http *h);           /* 1 = the end of the body is marked */
+/* size of the whole resource declared by Content-Range, -1 if the response has none */
+long long mp_http_total(const mp_http *h);
+/* ETag, or else Last-Modified, of the response ("" if neither): tells whether two answers are about the same file */
+const char *mp_http_validator(const mp_http *h);
 void mp_http_close(mp_http *h);
 /* for the diagnostics: name and version of the linked TLS library, and handshake times since the launch */
 const char *mp_net_tls_library(void);

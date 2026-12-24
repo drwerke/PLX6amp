@@ -5,6 +5,7 @@
 #include "mp_flac.h"
 #include "mp_net.h"
 #include "mp_player.h"
+#include "mp_prep.h"
 #include "mp_queue.h"
 #include "mp_shuffle.h"
 #include <pthread.h>
@@ -36,6 +37,17 @@ static void *request(void *arg)          /* like the timeline or a shuffle refil
     else { printf("FAIL  request: %s\n", mp_err_text(info.err)); exit(1); }
     mp_http_close(h);
     return NULL;
+}
+
+/* the head of a track, as fetched before "next" */
+static void prepare(mp_prep *pr, int item, int wait)
+{
+    char url[512];
+    int i;
+    snprintf(url, sizeof url, "%s/flac/%d", URL, item % 3);
+    mp_prep_drop(pr, 1);
+    mp_prep_start(pr, url, "X-Test: 1\r\n", 32768);
+    for (i = 0; wait && mp_prep_busy(pr) && i < 4000; i++) usleep(1000);
 }
 
 static void side(int post)
@@ -92,6 +104,9 @@ int main(int argc, char **argv)
     mp_queue_set(q, 8, 0, ids);
     item = ids[0];
     p = mp_player_new(&net, resolve, next_item, NULL, 1u << 17, 10);
+    mp_prep *pr = mp_prep_new(&net, NULL, NULL);
+    int heads = 0;
+    mp_player_set_heads(p, mp_prep_take, pr);
     mp_player_start(p, item, 0);
     for (round = 0; round < ROUNDS; round++) {
         int in_round = 0, turns = 0;
@@ -106,7 +121,11 @@ int main(int argc, char **argv)
                 if (in_round % 10 == 3) {                                       /* skip */
                     int n = next_item(NULL, item);
                     cpu += st.cpu_us; audio += st.audio_us; errors += (int)st.track_errors;
+                    prepare(pr, n, 1);
                     mp_player_start(p, n, 0);
+                } else if (in_round % 10 == 4) {                                /* head dropped, or still coming */
+                    prepare(pr, next_item(NULL, item), in_round % 20 == 4);
+                    if (in_round % 20 == 4) mp_prep_target(pr, NULL);
                 } else if (in_round % 10 == 6) {                                /* seek */
                     cpu += st.cpu_us; audio += st.audio_us; errors += (int)st.track_errors;
                     mp_player_start(p, item, 500);
@@ -122,6 +141,11 @@ int main(int argc, char **argv)
             if (st.finished) { printf("FAIL  queue ran out\n"); return 1; }
             if (st.buffering && st.buffered_ms < 50) { usleep(500); continue; }
             mp_player_render(p, pcm, 1024);
+            {
+                mp_status now;
+                mp_player_status(p, &now);
+                if (in_round % 10 == 4 && now.prepared) heads++;      /* started by the skip at 3 */
+            }
             usleep(200);
         }
         if (in_round < TRACKS) { printf("FAIL  stuck at track %d\n", changes); return 1; }
@@ -129,17 +153,20 @@ int main(int argc, char **argv)
         mp_player_status(p, &st);
         cpu += st.cpu_us; audio += st.audio_us; errors += (int)st.track_errors;
         mp_player_stop(p);
+        mp_prep_drop(pr, 1);
+        usleep(100000);                                                         /* abandoned fetches end */
         heap[round] = __sanitizer_get_current_allocated_bytes();
         printf("round %d: %d track changes, heap %zu bytes, decoder CPU so far %.2f%%\n", round, changes, heap[round],
                audio ? 100.0 * cpu / audio : 0);
         mp_player_start(p, item, 0);
     }
     mp_player_free(p);
+    mp_prep_free(pr);
     mp_queue_free(q);
     mp_net_flush();
     {
         long grown = (long)heap[ROUNDS - 1] - (long)heap[1];
-        int ok = grown < 65536 && !errors;
+        int ok = grown < 65536 && !errors && heads;
         printf("%s heap at steady state: %ld bytes more after %d further track changes, %d track errors\n",
                ok ? "ok   " : "FAIL ", grown, (ROUNDS - 2) * TRACKS, errors);
         return !ok;

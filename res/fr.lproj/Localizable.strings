@@ -327,3 +327,13 @@
 "artist.about" = "Biographie";
 "artist.more" = "Lire la suite";
 "artist.similar" = "Artistes similaires";
+
+/* préparation du morceau suivant, serveur lent */
+"now.slow" = "Le serveur répond lentement…";
+"settings.prepare" = "Préparer le morceau suivant";
+"settings.prepareNote" = "La préparation garde prêtes les premières secondes du morceau suivant et utilise un peu de mémoire et de données. Pas utilisée sur le réseau mobile.";
+
+/* compressed format */
+"settings.compressed" = "Format compressé";
+"format.convertedAac" = "%@ converti en AAC %d";
+"settings.compressedNote" = "Utilisé quand le serveur convertit : qualité réduite, ou fichier que l’app ne peut pas lire tel quel. Si le serveur ne peut pas envoyer d’AAC, MP3 est utilisé. S’applique à partir du titre suivant ou du prochain saut. Les téléchargements restent en MP3.";

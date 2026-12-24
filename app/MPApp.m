@@ -351,7 +351,8 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     NSString *v = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     MPDiag(@"launch %@, RAM %.1f MB, %s", v, MPResidentMB(), mp_net_tls_library());
     [[NSUserDefaults standardUserDefaults] registerDefaults:[NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithInt:0], @"qualityHome", [NSNumber numberWithInt:320], @"qualityAway", nil]];
+        [NSNumber numberWithInt:0], @"qualityHome", [NSNumber numberWithInt:320], @"qualityAway",
+        [NSNumber numberWithBool:YES], MPPrepareNextKey, nil]];
     app.statusBarStyle = UIStatusBarStyleBlackOpaque;
     MPThemeApply();
     self.window = [[UIWindow alloc] initWithFrame:[[UIScreen mainScreen] bounds]];
@@ -382,11 +383,13 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
 - (void)applicationDidReceiveMemoryWarning:(UIApplication *)app
 {
     [[MPImages shared] purgeMemory];
+    [[MPPlayback shared] dropPrepared];
     MPDiag(@"memory warning, RAM %.1f MB", MPResidentMB());
 }
 - (void)applicationDidEnterBackground:(UIApplication *)app
 {
     [[MPPlayback shared] saveState];
+    if (![MPPlayback shared].playing) [[MPPlayback shared] dropPrepared];
     MPDiag(@"entered background, %@", [[MPPlayback shared] statsText]);
     [[MPImages shared] purgeMemory];
 }

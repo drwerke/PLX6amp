@@ -327,3 +327,13 @@
 "artist.about" = "Biografie";
 "artist.more" = "Weiter";
 "artist.similar" = "Ähnliche Künstler";
+
+/* nächsten Titel vorbereiten, langsamer Server */
+"now.slow" = "Der Server antwortet langsam…";
+"settings.prepare" = "Nächsten Titel vorbereiten";
+"settings.prepareNote" = "Das Vorbereiten hält die ersten Sekunden des nächsten Titels bereit und braucht etwas Speicher und Daten. Nicht im Mobilfunknetz.";
+
+/* compressed format */
+"settings.compressed" = "Komprimiertes Format";
+"format.convertedAac" = "%@ in AAC %d umgewandelt";
+"settings.compressedNote" = "Wird verwendet, wenn der Server umwandelt: reduzierte Qualität oder eine Datei, die die App nicht direkt abspielen kann. Kann der Server kein AAC senden, wird MP3 verwendet. Gilt ab dem nächsten Titel oder Sprung. Downloads bleiben MP3.";

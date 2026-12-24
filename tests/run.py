@@ -14,6 +14,7 @@ BODY = bytes((i * 7 + i // 251) & 255 for i in range(200000))
 FILES, PCM = {}, {}
 dropped = set()
 CONNS, PATHS, HEADS = [0], [], []
+RANGES = []                     # (path, Range) of the /p/ requests
 
 
 def sh(*a):
@@ -78,6 +79,8 @@ class H(socketserver.BaseRequestHandler):
                 s.sendall(b"0\r\nX-T: 1\r\n\r\n")
 
         kind, _, name = path.partition("?")[0].strip("/").partition("/")
+        if kind == "p":
+            return self.part(s, name, rng, span)
         if kind == "ka":                # persistent connection
             if name == "chunked":
                 s.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
@@ -100,6 +103,27 @@ class H(socketserver.BaseRequestHandler):
                     chunks(data[:len(data) * 3 // 4], end=False)
                 else:
                     chunks(FILES["b16"])
+            return False
+        if kind == "fmt":               # AAC on trial: fmt/CASE/{original,aac,mp3}
+            case, what = name.split("/")
+            if what == "original":
+                head("Content-Length: 500\r\n")
+                s.sendall(BODY[:500])
+            elif what == "mp3" and case != "gone":
+                data = FILES["b16"]
+                head("Content-Length: %d\r\n" % len(data))
+                s.sendall(data)
+            elif case == "ok" or (case == "busy1" and path in PATHS[:-1]):
+                head("Transfer-Encoding: chunked\r\n")
+                chunks(FILES["a16"])
+            elif case in ("s400", "s404", "s500", "s503", "busy1", "gone"):
+                head("Content-Length: 0\r\n", "%s No" % ("503" if case == "busy1" else "404" if case == "gone" else case[1:]))
+            elif case == "stall":
+                time.sleep(30)
+            else:                       # 200 and: nothing, rubbish, or a header without audio
+                data = {"empty": b"", "junk": BODY[:3000], "mute": FILES["a16"][:42]}[case]
+                head("Transfer-Encoding: chunked\r\n")
+                chunks(data)
             return False
         if kind == "nope":
             head("Content-Length: 0\r\n", "400 Bad Request")
@@ -160,6 +184,47 @@ class H(socketserver.BaseRequestHandler):
             s.sendall(d[:len(d) // 3])
             time.sleep(3.5)
             s.sendall(d[len(d) // 3:])
+
+
+def part(self, s, what, rng, span):
+    """Files with Range and ETag, and the ways a server can get them wrong. span = the request for the head."""
+    mode, _, name = what.partition("/")
+    RANGES.append((what, span or (rng, None)))
+
+    def send(status, data, extra=""):
+        s.sendall(("HTTP/1.1 %s\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n"
+                   % (status, len(data), extra)).encode() + data)
+
+    if name not in FILES:
+        send("404 Not Found", b"")
+        return False
+    d = FILES[name]
+    a, b = span if span else (rng, len(d) - 1)
+    b = min(b, len(d) - 1)
+    tag = "ETag: \"%s\"\r\n" % ("v2" if mode == "changed" and not span else "v1")
+    extra = "Content-Range: bytes %d-%d/%d\r\n" % (a, b, len(d)) + tag
+    body = d[a:b + 1]
+    if mode == "norange" or (mode == "norange-later" and rng):
+        send("200 OK", d, tag)
+    elif mode == "stall":
+        time.sleep(3)
+    elif mode == "cut" or (mode == "cut-later" and rng and what not in dropped):
+        dropped.add(what)
+        s.sendall(("HTTP/1.1 206 Partial Content\r\nContent-Length: %d\r\n%sConnection: close\r\n\r\n"
+                   % (len(body), extra)).encode() + body[:len(body) // 2])
+    elif mode == "trickle":
+        s.sendall(("HTTP/1.1 206 Partial Content\r\nContent-Length: %d\r\n%s\r\n" % (len(body), extra)).encode())
+        for i in range(0, len(body), 4096):
+            s.sendall(body[i:i + 4096])
+            time.sleep(0.05)
+    else:
+        if mode == "slow-open" or (mode == "slow-later" and not span):
+            time.sleep(1.2)
+        send("206 Partial Content" if span or rng else "200 OK", body, extra if span or rng else tag)
+    return False
+
+
+H.part = part
 
 
 class Srv(socketserver.ThreadingTCPServer):
@@ -346,6 +411,60 @@ check("direct opening failed: falls back to the second format", nozero(open(out,
 res = run("play", "fast", cafile, out, "fb:" + base + "junk")
 check("undecodable content: fallback", nozero(open(out, "rb").read()) == PCM["a16"] and "errors=0" in res, res)
 
+# ---- AAC on trial (the choice itself, the decision answers and the sniffing: t_fmt.c)
+check("format choice: decision answers, refusals remembered, network and busy servers not", "fmt ok" in run("fmt"))
+
+
+def trial(*items, mode="fast"):
+    del PATHS[:]
+    o = run("play", mode, cafile, out, *[k + ":" + base + "fmt/" + c for k, c in (i.split(":") for i in items)])
+    asked = [p.split("/", 2)[2].split("?")[0] for p in PATHS if p.startswith("/fmt/")]
+    return nozero(open(out, "rb").read()), o.split("refused=")[0], o.split("refused=")[1].split()[0], asked
+
+
+check("format heard: AAC when it plays, MP3 after the fallback", "mode=2" in run("play", "fast", cafile, out,
+      "aac:" + base + "fmt/ok") and "mode=1" in run("play", "fast", cafile, out, "aac:" + base + "fmt/junk")
+      and "mode=1" in run("play", "fast", cafile, out, "aac:" + base + "fmt/mute"))
+got, res, refused, asked = trial("aac:ok", "aac:ok")
+check("AAC accepted: heard, asked for both tracks", got == PCM["a16"] * 2 and "errors=0" in res and refused == "0"
+      and asked[:2] == ["ok/aac"] * 2, (res, asked))
+for case in ("s400", "s404"):
+    got, res, refused, asked = trial("aac:" + case, "aac:" + case)
+    check("AAC refused with %s at the start: MP3, remembered" % case[1:], got == PCM["b16"] * 2 and "errors=0" in res
+          and refused == "1" and asked[:3] == [case + "/aac", case + "/mp3", case + "/mp3"], (res, refused, asked))
+for case, what in (("empty", "empty stream"), ("junk", "corrupt stream"), ("mute", "stream without audio"), ("s500", "500")):
+    got, res, refused, asked = trial("aac:" + case)
+    check("AAC %s: MP3, one strike only" % what, got == PCM["b16"] and "errors=0" in res and refused == "0"
+          and asked[:2] == [case + "/aac", case + "/mp3"], (res, refused, asked))
+    got, res, refused, asked = trial("aac:" + case, "aac:" + case, "aac:" + case)
+    check("AAC %s twice: remembered" % what, got == PCM["b16"] * 3 and refused == "1"
+          and asked[:5] == [case + "/aac", case + "/mp3"] * 2 + [case + "/mp3"], (res, refused, asked))
+got, res, refused, asked = trial("aac:busy1")
+check("503 once: AAC asked again, nothing remembered", got == PCM["a16"] and refused == "0"
+      and asked[:2] == ["busy1/aac"] * 2, (res, refused, asked))
+got, res, refused, asked = trial("aac:s503")
+check("503 all along: no MP3 request, nothing remembered", not got and "errors=1" in res and refused == "0"
+      and set(asked) == {"s503/aac"}, (res, refused, asked))
+got, res, refused, asked = trial("aac:stall")
+check("timeout: network, not a refusal", not got and "net=1" in res and refused == "0"
+      and set(asked) == {"stall/aac"}, (res, refused, asked))
+got, res, refused, asked = trial("aac:gone")
+check("MP3 refused too: the track is at fault, nothing remembered", not got and "errors=1" in res and refused == "0",
+      (res, refused, asked))
+got, res, refused, asked = trial("orig:ok")
+check("original that does not open -> AAC", got == PCM["a16"] and "errors=0" in res
+      and asked[:2] == ["ok/original", "ok/aac"], (res, asked))
+for case in ("junk", "s404"):
+    got, res, refused, asked = trial("orig:" + case)
+    check("original that does not open -> AAC %s -> MP3" % case, got == PCM["b16"] and "errors=0" in res
+          and asked[:3] == [case + "/original", case + "/aac", case + "/mp3"], (res, asked))
+del PATHS[:]
+got, res, refused, asked = trial("aac:ok", mode="at=2500")
+check("AAC seek: offset in seconds, the rest discarded", PATHS[0].endswith("ok/aac?offset=2")
+      and got == PCM["a16"][44100 // 2 * 4:], (PATHS[:2], len(got)))
+got, res, refused, asked = trial("aac:s404", mode="at=2500")
+check("AAC seek refused: MP3 at the same offset", PATHS[1].endswith("s404/mp3?offset=2") and "errors=0" in res, PATHS[:3])
+
 res = run("play", "fast", cafile, out, base + "flac/b16", "https://127.0.0.1:1/x", base + "flac/a16")
 check("network lost: stays on the item instead of skipping through the queue", nozero(open(out, "rb").read()) == PCM["b16"]
       and "net=1" in res and "item=1 final_ms=0" in res and "track=2" not in res, res)
@@ -464,6 +583,58 @@ check("stop at the end of the track: nothing of the next one before the pause",
 # ---- equaliser and crossfade (t_fx.c)
 o = run("fx")
 check("equaliser and crossfade: response, identity, saturation, changes, fades sample by sample", "fx ok" in o, o[-2000:])
+
+# ---- the head of the next track (t_prep.c)
+o = run("prep", "unit", cafile, base[:-1])
+check("head: one at a time, one try, limit, cancel, memory, quick \"next\", late callbacks", "prep ok" in o, o[-2000:])
+
+
+def head_play(mode, name, fetch="fetch", pace="fast", limit=131072):
+    del RANGES[:]
+    o = kv(run("prep", "play", cafile, out, str(limit), fetch, pace, base + "p/" + mode + "/" + name))
+    return open(out, "rb").read(), o, list(RANGES)
+
+
+plain_pcm, o, r = head_play("part", "long", "plain")
+check("without a head: one plain request", nozero(plain_pcm) == PCM["long"] and o["prepared"] == "0"
+      and r == [("part/long", (0, None))] and o["errors"] == "0", (o, r))
+got, o, r = head_play("part", "long")
+check("with a head: the same audio sample for sample, one request for the rest",
+      nozero(got) == PCM["long"] and o["prepared"] == "1" and o["held"] == "131072" and o["after"] == "0"
+      and o["errors"] == "0" and o["resumes"] == "0" and r == [("part/long", (0, 131071)), ("part/long", (131072, None))],
+      (o, r))
+FILES["art40k"] = tagged(FILES["long"], ["REPLAYGAIN_TRACK_GAIN=0 dB"], padding=40000)
+got, o, r = head_play("part", "art40k")
+check("a cover within the head is skipped in memory", nozero(got) == PCM["long"] and o["prepared"] == "1"
+      and len(r) == 2, (o, r))
+got, o, r = head_play("slow-open", "long", "plain")
+check("slow server: the answer time and the time to the first sound are measured", nozero(got) == PCM["long"]
+      and int(o["wait_ms"]) >= 1100 and int(o["first_ms"]) >= 1100, o)
+got, o, r = head_play("slow-later", "long", pace="real", limit=262144)
+check("slow after the head: it sounds at once, then as an empty buffer, nothing lost or repeated",
+      nozero(got) == PCM["long"] and o["prepared"] == "1" and int(o["first_ms"]) < 900 and int(o["wait_ms"]) >= 1100
+      and o["errors"] == "0", o)
+got, o, r = head_play("cut-later", "long")
+check("the rest cut halfway: resumed", nozero(got) == PCM["long"] and o["resumes"] == "1" and o["errors"] == "0",
+      (o, r))
+got, o, r = head_play("norange", "long")
+check("no Range support: no head, ordinary opening", nozero(got) == PCM["long"] and o["held"] == "0"
+      and o["prepared"] == "0" and o["errors"] == "0", (o, r))
+got, o, r = head_play("norange-later", "long")
+check("Range ignored after the head: the whole file is read and what is had is passed over",
+      nozero(got) == PCM["long"] and o["errors"] == "0" and o["prepared"] == "1" and len(r) == 2, (o, r))
+got, o, r = head_play("changed", "long")
+body, n = nozero(got), len(PCM["long"])
+# reopened at the millisecond reached: at most 1 ms heard twice
+same = 0 <= len(body) - n <= 45 * 4 and body[:100000] == PCM["long"][:100000] and body[-200000:] == PCM["long"][-200000:]
+check("file changed after the head: opened again without it, from the point reached", same and o["errors"] == "0",
+      (len(body) - n, o, r))
+
+o = run("prep", "modes", cafile, base + "flac/a16", base + "flac/b16", base + "flac/m16")
+check("how it was opened follows what is heard, not the track opened ahead", "opened=3 seq=0:1,1:2,2:3," in o, o)
+dropped.discard("trans")
+o = run("prep", "modes", cafile, base + "trans/a16", base + "flac/b16")
+check("resumed another way inside a track: the change is told where it is heard", "opened=3 seq=0:1,0:2,1:3," in o, o)
 
 print("FAILED: %d" % fails)
 sys.exit(1 if fails else 0)

@@ -10,6 +10,7 @@
 #import "MPEqualizer.h"
 #import "MPPlayback.h"
 #import "MPTheme.h"
+#include "mp_fmt.h"
 
 static UITableViewCell *MPCell(UITableView *tv, NSString *text, NSString *detail)
 {
@@ -422,11 +423,19 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 
 static NSArray *MPQualityValues(void)
 {
-    return [NSArray arrayWithObjects:[NSNumber numberWithInt:0], [NSNumber numberWithInt:320], [NSNumber numberWithInt:192],
-            [NSNumber numberWithInt:128], nil];
+    return [NSArray arrayWithObjects:[NSNumber numberWithInt:0], [NSNumber numberWithInt:320], [NSNumber numberWithInt:256],
+            [NSNumber numberWithInt:192], [NSNumber numberWithInt:128], nil];
 }
 
-static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFormat:@"MP3 %ld", (long)v] : L(@"quality.original"); }
+static NSString *MPCompressedName(void)
+{
+    return [[NSUserDefaults standardUserDefaults] boolForKey:MPCompressedAACKey] ? @"AAC" : @"MP3";
+}
+
+static NSString *MPQualityName(NSInteger v)
+{
+    return v ? [NSString stringWithFormat:@"%@ %ld", MPCompressedName(), (long)v] : L(@"quality.original");
+}
 
 @implementation MPSettingsController {
     NSString *_cacheSize;
@@ -463,7 +472,7 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 5; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 3 ? 3 : s == 1 ? 7 : s == 2 ? 2 : 1; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 || s == 3 ? 3 : s == 1 ? 9 : s == 2 ? 2 : 1; }
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s
 {
     NSString *const keys[] = { @"settings.server", @"settings.quality", @"settings.covers", @"settings.about", @"settings.account" };
@@ -473,9 +482,13 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
 - (UIView *)tableView:(UITableView *)tv viewForFooterInSection:(NSInteger)s
 {
     if (s == 0) return MPNote(tv, [MPConnection shared].status, NO);
-    if (s == 1) return MPNote(tv, L(@"settings.qualityNote"), NO);
+    if (s == 1) return MPNote(tv, [self playbackNote], NO);
     if (s == 3) return MPNote(tv, [self aboutText], NO);
     return nil;
+}
+- (NSString *)playbackNote
+{
+    return [NSString stringWithFormat:@"%@\n%@", L(@"settings.qualityNote"), L(@"settings.prepareNote")];
 }
 - (NSString *)aboutText
 {
@@ -486,7 +499,7 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
 }
 - (CGFloat)tableView:(UITableView *)tv heightForFooterInSection:(NSInteger)s
 {
-    return s == 3 ? MPNoteHeight(tv, [self aboutText]) : s == 1 ? MPNoteHeight(tv, L(@"settings.qualityNote")) : s == 0 ? 40 : 8;
+    return s == 3 ? MPNoteHeight(tv, [self aboutText]) : s == 1 ? MPNoteHeight(tv, [self playbackNote]) : s == 0 ? 40 : 8;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip
@@ -494,6 +507,8 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
     MPConnection *c = [MPConnection shared];
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     UITableViewCell *cell;
+    // in the second section the compressed format sits under the two qualities: the rows below it keep their number
+    NSInteger row = ip.row > 2 ? ip.row - 1 : ip.row;
     if (ip.section == 0) {
         if (ip.row == 0) return MPCell(tv, L(@"settings.serverName"), [c.record objectForKey:@"name"] ?: @"—");
         if (ip.row == 1) {
@@ -502,17 +517,25 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
             cell = MPCell(tv, L(@"settings.library"), title);
         } else cell = MPCell(tv, L(@"settings.change"), nil);
     } else if (ip.section == 1 && ip.row == 2) {
+        cell = MPCell(tv, L(@"settings.compressed"), MPCompressedName());
+    } else if (ip.section == 1 && row == 2) {
         cell = MPCell(tv, L(@"gain.title"), MPLevellingSummary());
-    } else if (ip.section == 1 && ip.row == 3) {
+    } else if (ip.section == 1 && row == 3) {
         cell = MPCell(tv, L(@"menu.downloads"), nil);
-    } else if (ip.section == 1 && ip.row == 4) {
+    } else if (ip.section == 1 && row == 4) {
         cell = MPCell(tv, L(@"eq.title"), MPEqualizerSummary());
-    } else if (ip.section == 1 && ip.row == 5) {
+    } else if (ip.section == 1 && row == 5) {
         cell = MPCell(tv, L(@"xfade.title"), MPCrossfadeName(MPCrossfadeSeconds()));
-    } else if (ip.section == 1 && ip.row == 6) {                        // a switch: checkmark when on
+    } else if (ip.section == 1 && row == 6) {                        // a switch: checkmark when on
         cell = MPCell(tv, L(@"radio.continue"), nil);
         if (MPRadioContinues()) cell.accessoryType = UITableViewCellAccessoryCheckmark;
         cell.accessibilityTraits = MPRadioContinues() ? UIAccessibilityTraitSelected : UIAccessibilityTraitNone;
+        return cell;
+    } else if (ip.section == 1 && row == 7) {
+        cell = MPCell(tv, L(@"settings.prepare"), nil);
+        BOOL on = [d boolForKey:MPPrepareNextKey];
+        if (on) cell.accessoryType = UITableViewCellAccessoryCheckmark;
+        cell.accessibilityTraits = on ? UIAccessibilityTraitSelected : UIAccessibilityTraitNone;
         return cell;
     } else if (ip.section == 1) {
         cell = MPCell(tv, L(ip.row ? @"settings.away" : @"settings.home"),
@@ -566,18 +589,33 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
     [tv deselectRowAtIndexPath:ip animated:YES];
     MPConnection *c = [MPConnection shared];
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    NSInteger row = ip.row > 2 ? ip.row - 1 : ip.row;
     if (ip.section == 0) {
         if (ip.row == 1 && [c.sections count]) {
             [self choice:L(@"settings.library") labels:[c.sections valueForKey:@"title"] values:[c.sections valueForKey:@"key"]
                 selected:c.section warn:nil pick:^(id v) { [c useSection:v]; }];
         } else if (ip.row == 2) [MPSetupController presentFrom:self.view.window.rootViewController];
     } else if (ip.section == 1 && ip.row == 2) {
+        MPChoiceController *format = [MPChoiceController new];
+        format.title = L(@"settings.compressed");
+        format.labels = [NSArray arrayWithObjects:@"MP3", @"AAC", nil];
+        format.values = [NSArray arrayWithObjects:[NSNumber numberWithBool:NO], [NSNumber numberWithBool:YES], nil];
+        format.selected = [NSNumber numberWithBool:[d boolForKey:MPCompressedAACKey]];
+        format.note = L(@"settings.compressedNote");
+        format.pick = ^(id v) {
+            [d setBool:[v boolValue] forKey:MPCompressedAACKey];
+            [d synchronize];
+            mp_fmt_forget();            // a server that refused AAC is asked again
+            MPDiag(@"compressed format: %@", [v boolValue] ? @"AAC" : @"MP3");
+        };
+        [self.navigationController pushViewController:format animated:YES];
+    } else if (ip.section == 1 && row == 2) {
         [self.navigationController pushViewController:[MPLevellingController new] animated:YES];
-    } else if (ip.section == 1 && ip.row == 3) {
+    } else if (ip.section == 1 && row == 3) {
         [self.navigationController pushViewController:[MPDownloadSettingsController new] animated:YES];
-    } else if (ip.section == 1 && ip.row == 4) {
+    } else if (ip.section == 1 && row == 4) {
         [self.navigationController pushViewController:[MPEqualizerController new] animated:YES];
-    } else if (ip.section == 1 && ip.row == 5) {
+    } else if (ip.section == 1 && row == 5) {
         NSMutableArray *names = [NSMutableArray array], *values = [NSMutableArray array];
         static const int seconds[] = { 0, 2, 3, 4, 5, 6, 8, 10, 12 };
         for (int i = 0; i < 9; i++) {
@@ -592,8 +630,13 @@ static NSString *MPQualityName(NSInteger v) { return v ? [NSString stringWithFor
         fade.note = L(@"xfade.note");
         fade.pick = ^(id v) { MPSetCrossfadeSeconds([v intValue]); };
         [self.navigationController pushViewController:fade animated:YES];
-    } else if (ip.section == 1 && ip.row == 6) {
+    } else if (ip.section == 1 && row == 6) {
         MPSetRadioContinues(!MPRadioContinues());
+        [tv reloadData];
+    } else if (ip.section == 1 && row == 7) {
+        [d setBool:![d boolForKey:MPPrepareNextKey] forKey:MPPrepareNextKey];
+        [d synchronize];
+        if (![d boolForKey:MPPrepareNextKey]) [[MPPlayback shared] dropPrepared];
         [tv reloadData];
     } else if (ip.section == 1) {
         NSString *key = ip.row ? @"qualityAway" : @"qualityHome";

@@ -32,6 +32,8 @@ struct mp_http {
     long long length, remaining;   /* body: -1 = until the connection closes */
     int chunked, chunk_done, done;
     long long chunk_left;
+    long long total;               /* Content-Range */
+    char validator[96];            /* ETag or Last-Modified */
     char key[512];                 /* scheme|port|host|CA list: identity for reuse */
     int keep;                      /* the server allows the connection to be reused */
 };
@@ -452,6 +454,8 @@ static int read_head(mp_http *h, int *status)
         if (strncmp(line, "HTTP/1.", 7) || n < 12) return MP_E_PROTO;
         *status = atoi(line + 9);
         h->keep = line[7] == '1';
+        h->total = -1;
+        h->validator[0] = 0;
         for (;;) {
             char *v;
             n = read_line(h, line, sizeof line);
@@ -469,6 +473,13 @@ static int read_head(mp_http *h, int *status)
             } else if (!strcasecmp(line, "Transfer-Encoding")) {
                 if (strcasecmp(v, "chunked")) return MP_E_PROTO;
                 chunked = 1;
+            } else if (!strcasecmp(line, "Content-Range")) {
+                const char *slash = strchr(v, '/');
+                if (slash && slash[1] != '*') h->total = strtoll(slash + 1, NULL, 10);
+            } else if (!strcasecmp(line, "ETag")) {
+                snprintf(h->validator, sizeof h->validator, "%s", v);
+            } else if (!strcasecmp(line, "Last-Modified")) {
+                if (!h->validator[0]) snprintf(h->validator, sizeof h->validator, "%s", v);
             } else if (!strcasecmp(line, "Connection")) {
                 if (!strcasecmp(v, "close")) h->keep = 0;
             }
@@ -586,6 +597,8 @@ long mp_http_read(mp_http *h, void *out, size_t n)
 
 long long mp_http_length(const mp_http *h) { return h->length; }
 int mp_http_chunked(const mp_http *h) { return h->chunked; }
+long long mp_http_total(const mp_http *h) { return h->total; }
+const char *mp_http_validator(const mp_http *h) { return h->validator; }
 
 void mp_http_close(mp_http *h)
 {

@@ -335,18 +335,19 @@
     }
     _total.text = MPDuration(dur);
     _slider.enabled = t != nil;
-    _info.text = !t ? @"" : p.lastError ?: [p buffering] ? L(@"now.buffering") : [p formatText];
-    _info.textColor = p.lastError ? MPAccentColor() : MPSubColor();
-    NSString *sleep = [[MPSleep shared] status];
+    BOOL slow = t && !p.lastError && [p slow];
+    _info.text = !t ? @"" : p.lastError ?: slow ? L(@"now.slow") : [p buffering] ? L(@"now.buffering") : [p formatText];
+    _info.textColor = p.lastError || slow ? MPAccentColor() : MPSubColor();
+    NSString *sleep = slow ? nil : [[MPSleep shared] status];          // the warning has the whole line
     if (sleep && !p.lastError) {
         _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", sleep, _info.text] : sleep;
         _info.textColor = MPAccentColor();
     }
-    if (t && MPRadioActive() && !p.lastError) {
+    if (t && MPRadioActive() && !p.lastError && !slow) {
         _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", L(@"radio.name"), _info.text] : L(@"radio.name");
     }
     NSString *output = [p externalOutputName];
-    if (t && output && !p.lastError) {
+    if (t && output && !p.lastError && !slow) {
         NSString *on = [NSString stringWithFormat:L(@"output.on"), output];
         _info.text = [_info.text length] ? [NSString stringWithFormat:@"%@ · %@", _info.text, on] : on;
     }

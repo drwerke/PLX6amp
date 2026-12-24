@@ -13,12 +13,12 @@ OUT=${OUT:-build/host}
 mkdir -p "$OUT"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/mp_test" \
-    tests/t_main.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/tgl_resample.c src/mp_queue.c src/mp_shuffle.c src/tgl_plural.c src/mp_gain.c src/mp_mp3.c tests/t_gain.c tests/t_fx.c \
+    tests/t_main.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_fmt.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/tgl_resample.c src/mp_queue.c src/mp_shuffle.c src/tgl_plural.c src/mp_gain.c src/mp_mp3.c src/mp_prep.c tests/t_gain.c tests/t_fx.c tests/t_prep.c tests/t_fmt.c \
     "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl -lm
 python3 -B tests/run.py "$OUT/mp_test" "$OUT/tmp"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/dl_test" \
-    tests/t_dl.c src/mp_dl.c src/mp_mp3.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_gain.c src/tgl_resample.c \
+    tests/t_dl.c src/mp_dl.c src/mp_mp3.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_fmt.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_gain.c src/tgl_resample.c \
     "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl -lm
 python3 -B tests/dl.py "$OUT/dl_test" "$OUT/dltmp"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/index_test" \
@@ -33,7 +33,7 @@ gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
 python3 -B tests/demo.py
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/mem_test" \
-    tests/t_mem.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_gain.c src/tgl_resample.c src/mp_queue.c src/mp_shuffle.c \
+    tests/t_mem.c src/mp_net.c src/mp_prep.c src/mp_stream.c src/mp_player.c src/mp_fmt.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_gain.c src/tgl_resample.c src/mp_queue.c src/mp_shuffle.c \
     "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl -lm
 # a small quarantine: freed blocks held back by ASan are not memory the program keeps
 ASAN_OPTIONS=quarantine_size_mb=4 python3 -B tests/mem.py "$OUT/mem_test" "$OUT/memtmp"

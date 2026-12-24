@@ -107,3 +107,17 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 4. «Continua con la radio» alla fine di un album; con ripetizione o timer «fine brano» non deve proseguire.
 5. «Ferma radio»: la coda resta e non riparte. Chiudi e riapri: la radio riprende. Modalità aereo con e senza download.
 6. Pagina artista: con molti album, senza biografia, scorrendo durante il caricamento, senza rete, iPad ruotato.
+
+### 0.6.1: avvio dei brani (tutte da fare)
+
+1. FLAC, attendere 30 s, «avanti» con il disco del server occupato: suono subito; nel diario "first sound after … (prepared)".
+2. «Prepara il brano successivo» spento: come prima; dopo 5 s senza suono compare «Il server risponde lentamente…».
+3. Cambiare qualità durante un FLAC: l'indicazione del formato non cambia fino a un brano aperto dopo.
+4. Passaggi senza pause, dissolvenza, un'ora a schermo bloccato: RAM e "late audio callback" nel diario.
+
+### 0.6.2: formato compresso AAC (320 e 192 dall'inizio: fatto sul 3GS; il resto da fare)
+
+1. Impostazioni, «Formato compresso» AAC e qualità 192: avviare un FLAC. L'indicazione deve dire «FLAC convertito in AAC 192».
+2. Saltare a metà, lasciar passare al brano dopo, ripetere fuori casa.
+3. Nel diario la riga "decision (AAC asked)" dice contenitore e codec scelti dal server; "asking MP3" indica il ripiego.
+4. Tornare a MP3: tutto come nella 0.6.1.

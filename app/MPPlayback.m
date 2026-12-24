@@ -13,8 +13,10 @@
 #import <MediaPlayer/MediaPlayer.h>
 #include <malloc/malloc.h>
 #include "mp_flac.h"
+#include "mp_fmt.h"
 #include "mp_ios.h"
 #include "mp_net.h"
+#include "mp_prep.h"
 #include "mp_queue.h"
 #include "mp_shuffle.h"
 
@@ -24,8 +26,21 @@ NSString *const MPQueueChanged = @"MPQueueChanged";
 static int MPResolveC(void *ctx, int item, long long startMs, int attempt, mp_track *out, int *cancel);
 static int MPNextC(void *ctx, int item);
 static int MPInAlbumC(void *ctx, int item);
+static int MPKeepPreparing(void *player);
 
-static int MPQualityFor(MPServer *s)     // 0 = original, otherwise MP3 kbps
+NSString *const MPPrepareNextKey = @"prepareNext";
+NSString *const MPCompressedAACKey = @"compressedAAC";
+
+// how a track was actually opened (mp_track.mode): the kind, and the kbps asked for when the server converts
+enum { MP_MODE_ORIGINAL = 1, MP_MODE_LOCAL, MP_MODE_MP3, MP_MODE_AAC };
+#define MP_MODE(kind, kbps) ((kind) << 16 | (kbps))
+
+#define SLOW_AFTER 5            // seconds without sound before saying that the server is slow
+#define PREP_FULL 20000         // ms buffered before preparing the next track (the buffer holds about 23 s)...
+#define PREP_KEEP 15000         // ...and below which the preparation is abandoned
+#define PREP_PAUSE 60           // seconds of pause after which the prepared bytes are freed
+
+static int MPQualityFor(MPServer *s)     // 0 = original, otherwise kbps of the conversion
 {
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     return (int)[d integerForKey:s.atHome ? @"qualityHome" : @"qualityAway"];
@@ -69,8 +84,30 @@ NSString *MPOriginalTagsURL(NSDictionary *t, MPServer *srv, int *kind)
     return [srv.base stringByAppendingString:part];
 }
 
+// the fields of the decision that say what will be sent: the audio stream first, then the part, then the media
+static void MPDecided(NSDictionary *mc, mp_decision *d)
+{
+    NSArray *meta = MPArray(MPGet(mc, @"Metadata"));
+    NSArray *media = MPArray(MPGet([meta count] ? [meta objectAtIndex:0] : nil, @"Media"));
+    id m = [media count] ? [media objectAtIndex:0] : nil;
+    for (id x in media) if ([MPStr(MPGet(x, @"selected")) boolValue]) { m = x; break; }
+    NSArray *parts = MPArray(MPGet(m, @"Part"));
+    id p = [parts count] ? [parts objectAtIndex:0] : nil;
+    NSString *codec = @"";
+    for (id s in MPArray(MPGet(p, @"Stream")))
+        if ([MPStr(MPGet(s, @"streamType")) intValue] == 2) { codec = MPStr(MPGet(s, @"codec")); break; }
+    if (![codec length]) codec = MPStr(MPGet(m, @"audioCodec"));
+    NSString *container = MPStr(MPGet(p, @"container"));
+    if (![container length]) container = MPStr(MPGet(m, @"container"));
+    mp_fmt_name(d->container, sizeof d->container, [container UTF8String]);
+    mp_fmt_name(d->codec, sizeof d->codec, [codec UTF8String]);
+}
+
+typedef int (^MPDecideBlock)(int aac, mp_decision *d);
+static int MPDecideC(void *ctx, int aac, mp_decision *d) { return ((__bridge MPDecideBlock)ctx)(aac, d); }
+
 int MPResolveTrack(NSDictionary *t, MPServer *srv, int kbps, int attempt, long long startMs, NSString *session,
-                   mp_track *out, int *cancel)
+                   NSString *aacServer, mp_track *out, int *cancel)
 {
     NSString *key = [t objectForKey:@"k"], *url, *headers = MPHeaders(srv.token);
     const mp_codec *direct = attempt ? NULL : MPDirectCodec(t, kbps);
@@ -84,55 +121,84 @@ int MPResolveTrack(NSDictionary *t, MPServer *srv, int kbps, int attempt, long l
         [original lengthOfBytesUsingEncoding:NSUTF8StringEncoding] < sizeof out->tags_url)
         strlcpy(out->tags_url, [original UTF8String], sizeof out->tags_url);
     if (direct) {
+        out->mode = MP_MODE(MP_MODE_ORIGINAL, 0);
         url = [srv.base stringByAppendingString:[t objectForKey:@"part"]];
         out->codec = direct;
         out->fallback = 1;
     } else {
         if (!kbps) kbps = 320;
-        out->codec = &mp_codec_mp3;
         out->at_offset = 1;
-        // Query of /music/:/transcode/universal/{decision,start}, in the order in which the API specification lists them.
-        // The profile directive follows the "Profile Augmentations" grammar; the server needs Platform=Generic for it.
-        NSString *profile = @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
-        NSArray *params = [NSArray arrayWithObjects:
-            @"directPlay", @"0",
-            @"directStream", @"0",
-            @"hasMDE", @"1",
-            @"mediaIndex", @"0",
-            @"musicBitrate", [NSString stringWithFormat:@"%d", kbps],
-            @"partIndex", @"0",
-            @"path", [@"/library/metadata/" stringByAppendingString:key],
-            @"protocol", @"http",
-            @"X-Plex-Client-Identifier", MPClientId(),
-            @"X-Plex-Client-Profile-Extra", profile,
-            @"X-Plex-Platform", @"Generic",
-            @"X-Plex-Product", MPAppName(),
-            @"X-Plex-Session-Identifier", session,
-            @"session", [[NSUUID UUID] UUIDString], nil];
-        NSMutableArray *pairs = [NSMutableArray array];
-        for (NSUInteger i = 0; i + 1 < [params count]; i += 2)
-            [pairs addObject:[NSString stringWithFormat:@"%@=%@", [params objectAtIndex:i], MPEscape([params objectAtIndex:i + 1])]];
-        NSString *query = [pairs componentsJoinedByString:@"&"];
-        if (startMs >= 1000) query = [query stringByAppendingFormat:@"&offset=%lld", startMs / 1000];
         // the usual headers say Platform=iOS: transcoding needs Generic
         headers = [headers stringByReplacingOccurrencesOfString:@"X-Plex-Platform: iOS" withString:@"X-Plex-Platform: Generic"];
-        int status = 0;
-        id json = MPRequestCancel(@"server (decision)", @"GET",
-            [NSString stringWithFormat:@"%@/music/:/transcode/universal/decision?%@", srv.base, query], headers, cancel, &status);
-        NSDictionary *mc = MPGet(json, @"MediaContainer");
-        if (!mc) return status ? -1 : -2;
-        int general = [MPStr(MPGet(mc, @"generalDecisionCode")) intValue], tc = [MPStr(MPGet(mc, @"transcodeDecisionCode")) intValue];
-        if (general >= 2000 || tc >= 2000) {
-            MPDiag(@"decision refused: general %d, transcode %d", general, tc);
-            return -1;
+        __block NSString *query = nil;
+        __block int asked = 0;
+        MPDecideBlock decide = ^int(int aac, mp_decision *d) {
+            // Query of /music/:/transcode/universal/{decision,start}, in the order in which the API specification lists
+            // them. The profile directives follow the "Profile Augmentations" grammar; the server needs Platform=Generic.
+            // For AAC: replace=true, or a target the profile already has for music over http would win; two channels.
+            NSString *profile = aac
+                ? @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=adts&audioCodec=aac&replace=true)"
+                   "+add-limitation(scope=musicCodec&scopeName=aac&type=upperBound&name=audio.channels&value=2)"
+                : @"add-transcode-target(type=musicProfile&context=streaming&protocol=http&container=mp3&audioCodec=mp3)";
+            NSArray *params = [NSArray arrayWithObjects:
+                @"directPlay", @"0",
+                @"directStream", @"0",
+                @"hasMDE", @"1",
+                @"mediaIndex", @"0",
+                @"musicBitrate", [NSString stringWithFormat:@"%d", kbps],
+                @"partIndex", @"0",
+                @"path", [@"/library/metadata/" stringByAppendingString:key],
+                @"protocol", @"http",
+                @"X-Plex-Client-Identifier", MPClientId(),
+                @"X-Plex-Client-Profile-Extra", profile,
+                @"X-Plex-Platform", @"Generic",
+                @"X-Plex-Product", MPAppName(),
+                @"X-Plex-Session-Identifier", session,
+                @"session", [[NSUUID UUID] UUIDString], nil];
+            NSMutableArray *pairs = [NSMutableArray array];
+            for (NSUInteger i = 0; i + 1 < [params count]; i += 2)
+                [pairs addObject:[NSString stringWithFormat:@"%@=%@", [params objectAtIndex:i], MPEscape([params objectAtIndex:i + 1])]];
+            query = [pairs componentsJoinedByString:@"&"];
+            if (startMs >= 1000) query = [query stringByAppendingFormat:@"&offset=%lld", startMs / 1000];
+            asked = aac;
+            int status = 0;
+            id json = MPRequestCancel(@"server (decision)", @"GET",
+                [NSString stringWithFormat:@"%@/music/:/transcode/universal/decision?%@", srv.base, query], headers, cancel, &status);
+            NSDictionary *mc = MPGet(json, @"MediaContainer");
+            d->status = status;
+            if (!mc) {
+                if (aac) MPDiag(@"decision (AAC asked): no answer, HTTP %d", status);
+                return 0;
+            }
+            d->general = [MPStr(MPGet(mc, @"generalDecisionCode")) intValue];
+            d->transcode = [MPStr(MPGet(mc, @"transcodeDecisionCode")) intValue];
+            MPDecided(mc, d);
+            if (aac) MPDiag(@"decision (AAC asked): general %d, transcode %d, container %s, codec %s", d->general,
+                            d->transcode, d->container, d->codec);
+            else if (d->general >= 2000 || d->transcode >= 2000)
+                MPDiag(@"decision refused: general %d, transcode %d", d->general, d->transcode);
+            return 1;
+        };
+        const char *server = [aacServer UTF8String] ?: "";
+        BOOL want = aacServer && !out->no_trial;
+        if (out->no_trial) MPDiag(@"AAC did not play (HTTP %d, 200 = no audio): asking MP3", out->trial_status);
+        else if (want && mp_fmt_refused(server)) MPDiag(@"AAC refused earlier by this server: asking MP3");
+        int aac = 0, r = mp_fmt_negotiate(server, want, MPDecideC, (__bridge void *)decide, &aac);
+        if (r != 1) return r;
+        out->mode = MP_MODE(aac ? MP_MODE_AAC : MP_MODE_MP3, kbps);
+        out->codec = aac ? &mp_codec_aac_conv : &mp_codec_mp3;
+        if (asked) {                // if the stream fails the engine asks again, for MP3
+            out->fallback = 1;
+            strlcpy(out->trial, server, sizeof out->trial);
         }
-        url = [NSString stringWithFormat:@"%@/music/:/transcode/universal/start.mp3?%@", srv.base, query];
+        url = [NSString stringWithFormat:@"%@/music/:/transcode/universal/start.%@?%@", srv.base, aac ? @"aac" : @"mp3", query];
     }
     if ([url lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->url ||
         [headers lengthOfBytesUsingEncoding:NSUTF8StringEncoding] >= sizeof out->headers) return -1;
     strlcpy(out->url, [url UTF8String], sizeof out->url);
     strlcpy(out->headers, [headers UTF8String], sizeof out->headers);
-    MPDiag(@"opening track: %@ (original %@), from %lld s", direct ? @"direct" : [NSString stringWithFormat:@"MP3 %d", kbps],
+    MPDiag(@"opening track: %@ (original %@), from %lld s",
+           direct ? @"direct" : [NSString stringWithFormat:@"%@ %d", out->codec == &mp_codec_mp3 ? @"MP3" : @"AAC", kbps],
            [t objectForKey:@"codec"], startMs / 1000);
     return 1;
 }
@@ -196,6 +262,10 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     int _srcGen;
     CFAbsoluteTime _retryAt;
     MPRadio *_radio;                // tracks are added by the radio; never together with _src
+    mp_prep *_prep;                 // beginning of the next track; made with the engine
+    CFAbsoluteTime _loadAt, _pausedAt;
+    BOOL _soundLogged, _waitLogged;
+    uint32_t _loggedLate;
 }
 
 + (MPPlayback *)shared
@@ -238,12 +308,16 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     [_lock unlock];
     if (!t) return -1;
     // a downloaded file is used whenever there is one, with or without a server
-    if (!attempt && [[MPDownloads shared] resolveLocal:t start:startMs into:out canFallBack:srv != nil]) return 1;
+    if (!attempt && [[MPDownloads shared] resolveLocal:t start:startMs into:out canFallBack:srv != nil]) {
+        out->mode = MP_MODE(MP_MODE_LOCAL, 0);
+        return 1;
+    }
     [[MPDownloads shared] hold:YES];     // the stream and its tags come before any download
     // without one, a downloaded track whose file is gone is passed over; another track waits for the server
     if (!srv) return [t objectForKey:@"sid"] ? -1 : -2;
     if ([t objectForKey:@"sid"] && ![[t objectForKey:@"sid"] isEqualToString:sid]) return -1;    // another server's
-    return MPResolveTrack(t, srv, MPQualityFor(srv), attempt, startMs, _session, out, cancel);
+    NSString *aac = [[NSUserDefaults standardUserDefaults] boolForKey:MPCompressedAACKey] ? sid ?: srv.base : nil;
+    return MPResolveTrack(t, srv, MPQualityFor(srv), attempt, startMs, _session, aac, out, cancel);
 }
 
 - (int)nextItemAfter:(int)item
@@ -379,16 +453,77 @@ static int MPFadeC(void *ctx, int from, int to)
 
 - (BOOL)buffering { return _playing && _loaded && [self engineStatus].buffering; }
 
+- (BOOL)slow
+{
+    if (!_playing || !_loaded || CFAbsoluteTimeGetCurrent() - _loadAt < SLOW_AFTER || [self engineStatus].first_ms >= 0) return NO;
+    MPConnection *c = [MPConnection shared];
+    return c.server && ![c searching] && [[MPDownloads shared] networkReachable];
+}
+
+#pragma mark - preparing the next track
+
+static int MPKeepPreparing(void *player)      // fetch thread
+{
+    mp_status s;
+    mp_player_status(player, &s);
+    return s.buffered_ms >= PREP_KEEP && !s.opening;
+}
+
+// address of the original that "next" would start, nil if it must not be fetched in advance: converted streams would
+// open sessions on the server, downloads need nothing, and on a mobile network data is not spent on guesses
+- (NSString *)prepareAddress:(MPServer *)srv
+{
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:MPPrepareNextKey] || !srv || _currentItem < 0 ||
+        [[MPDownloads shared] onCellular]) return nil;
+    [_lock lock];
+    int n = mp_queue_next(_q, _currentItem, 1);
+    NSDictionary *t = n < 0 || n == _currentItem ? nil : [_tracks objectForKey:[NSNumber numberWithInt:n]];
+    [_lock unlock];
+    const mp_codec *codec = t ? MPDirectCodec(t, MPQualityFor(srv)) : NULL;
+    if (!codec || codec == &mp_codec_m4a || [[MPDownloads shared] hasTrack:t]) return nil;
+    if ([t objectForKey:@"sid"] && ![[t objectForKey:@"sid"] isEqualToString:[MPDownloads serverId]]) return nil;
+    return [srv.base stringByAppendingString:[t objectForKey:@"part"]];
+}
+
+// by the timer: drops what is no longer the next track and, once the buffer is full, fetches the start of the new one
+- (void)prepare
+{
+    // the track the user just asked for takes its head on the decoding thread: nothing is dropped before it sounds
+    if (!_prep || (_playing && _loaded && [self engineStatus].first_ms < 0)) return;
+    MPServer *srv = [MPConnection shared].server;
+    NSString *url = [self prepareAddress:srv];
+    mp_prep_target(_prep, [url UTF8String]);
+    if (!_playing) {
+        if (CFAbsoluteTimeGetCurrent() - _pausedAt > PREP_PAUSE) mp_prep_drop(_prep, 1);
+        return;
+    }
+    mp_status s = [self engineStatus];
+    if (!url || !_loaded || s.finished || s.opening || s.buffered_ms < PREP_FULL) return;
+    // about 4 s of typical FLAC with 256 MB of memory
+    size_t limit = [[NSProcessInfo processInfo] physicalMemory] > (300ULL << 20) ? 1536 * 1024 : 512 * 1024;
+    if (mp_prep_start(_prep, [url UTF8String], [MPHeaders(srv.token) UTF8String], limit)) MPDiag(@"preparing the next track");
+}
+
+- (void)dropPrepared
+{
+    if (_prep) mp_prep_drop(_prep, 0);      // not fetched again for the same track
+}
+
+// what is being heard, not what the setting would open now; only the codec while that is not known
 - (NSString *)formatText
 {
     NSDictionary *t = [self currentTrack];
     if (!t) return @"";
-    MPServer *srv = [MPConnection shared].server;
-    int kbps = MPQualityFor(srv);
     NSString *codec = [[t objectForKey:@"codec"] uppercaseString];
-    if ([[MPDownloads shared] hasTrack:t]) return [NSString stringWithFormat:L(@"format.local"), codec];
-    if (srv && !MPDirectCodec(t, kbps)) return [NSString stringWithFormat:L(@"format.converted"), codec, kbps ?: 320];
-    return [NSString stringWithFormat:L(@"format.original"), codec];
+    mp_status s = [self engineStatus];
+    int mode = _loaded && s.item == _currentItem ? s.mode : 0;
+    switch (mode >> 16) {
+        case MP_MODE_ORIGINAL: return [NSString stringWithFormat:L(@"format.original"), codec];
+        case MP_MODE_LOCAL: return [NSString stringWithFormat:L(@"format.local"), codec];
+        case MP_MODE_MP3: return [NSString stringWithFormat:L(@"format.converted"), codec, mode & 0xffff];
+        case MP_MODE_AAC: return [NSString stringWithFormat:L(@"format.convertedAac"), codec, mode & 0xffff];
+        default: return codec ?: @"";
+    }
 }
 
 - (NSString *)externalOutputName
@@ -412,9 +547,11 @@ static int MPFadeC(void *ctx, int from, int to)
     malloc_zone_statistics(NULL, &heap);    // all zones
     char net[160];
     mp_net_stats(net, sizeof net);
-    return [NSString stringWithFormat:@"decoder CPU %.1f%% (recent %.1f%%), equaliser CPU %.1f%%, "
+    return [NSString stringWithFormat:@"session: underruns %u, late audio callbacks %u (longest %u ms); prepared next "
+            "track %lu KB; decoder CPU %.1f%% (recent %.1f%%), equaliser CPU %.1f%%, "
             "crossfades %u (mixed in %lld ms), RAM %.1f MB, heap %.1f MB, covers %.1f MB, "
-            "tracks %lu, buffer %.1f s, underruns %u, resumes %u, track errors %u, %s", cpu, recent, eq, s.fades, s.mix_us / 1000,
+            "tracks %lu, buffer %.1f s, underruns %u, resumes %u, track errors %u, %s", s.underruns_total, s.late_calls, s.late_max_ms,
+            (unsigned long)(_prep ? mp_prep_bytes(_prep) / 1024 : 0), cpu, recent, eq, s.fades, s.mix_us / 1000,
             MPResidentMB(),
             heap.size_in_use / 1048576.0, [[MPImages shared] memoryBytes] / 1048576.0, (unsigned long)[_tracks count],
             s.buffered_ms / 1000.0, s.underruns, s.resumes, s.track_errors, net];
@@ -464,7 +601,9 @@ static int MPFadeC(void *ctx, int from, int to)
 - (void)load:(int)item at:(long long)ms play:(BOOL)play
 {
     mp_audio_stop();
-    if (_player) mp_player_stop(_player);
+    if (_player) { mp_player_stop(_player); mp_player_tap(_player); }
+    _loadAt = CFAbsoluteTimeGetCurrent();
+    _soundLogged = _waitLogged = NO;
     _currentItem = item;
     _pos = _lastPos = ms;
     _loaded = NO;
@@ -488,7 +627,12 @@ static int MPFadeC(void *ctx, int from, int to)
         [[MPConnection shared] reconnect];
     } else {
         // ring of 2^21 samples = 4 MB, about 23 s; playback resumes after 2 s of buffer
-        if (!_player) _player = mp_player_new(MPNetCfg(), MPResolveC, MPNextC, (__bridge void *)self, 1u << 21, 2000);
+        if (!_player) {
+            _player = mp_player_new(MPNetCfg(), MPResolveC, MPNextC, (__bridge void *)self, 1u << 21, 2000);
+            // holds nothing until something is prepared
+            if (_player && (_prep = mp_prep_new(MPNetCfg(), MPKeepPreparing, _player)))
+                mp_player_set_heads(_player, mp_prep_take, _prep);
+        }
         [self applyGain];
         [self applyEffects];
         _loggedErrors = 0; _loggedUnder = 0;
@@ -566,6 +710,7 @@ static int MPFadeC(void *ctx, int from, int to)
     if (reschedule && _loaded) mp_player_reschedule(_player);
     [self applyGain];                        // album or track gain depends on the order
     [self saveQueue];
+    if (_prep) mp_prep_target(_prep, [[self prepareAddress:[MPConnection shared].server] UTF8String]);
     [[NSNotificationCenter defaultCenter] postNotificationName:MPQueueChanged object:nil];
 }
 
@@ -619,6 +764,7 @@ static int MPFadeC(void *ctx, int from, int to)
 {
     [[MPSleep shared] cancel];
     [self stopEngine];
+    if (_prep) mp_prep_drop(_prep, 1);
     [_lock lock];
     mp_queue_free(_q);
     _q = mp_queue_new(arc4random());
@@ -980,6 +1126,10 @@ static int MPFadeC(void *ctx, int from, int to)
     _pos = [self positionMs];
     mp_audio_stop();
     _playing = NO;
+    _pausedAt = CFAbsoluteTimeGetCurrent();
+    _soundLogged = YES;                     // a time that includes a pause says nothing
+    // in the background a paused app is soon suspended and could not free it later
+    if ([UIApplication sharedApplication].applicationState == UIApplicationStateBackground) [self dropPrepared];
     [self timeline:@"paused"];
     [self publish];
     [self saveState];
@@ -989,6 +1139,7 @@ static int MPFadeC(void *ctx, int from, int to)
 {
     if (_playing || _currentItem < 0) return;
     if (!_loaded || [self engineStatus].finished) { [self load:_currentItem at:_pos play:YES]; return; }
+    _loadAt = CFAbsoluteTimeGetCurrent();
     _playing = [self startAudio];
     [self publish];
 }
@@ -1087,8 +1238,11 @@ static int MPFadeC(void *ctx, int from, int to)
 - (void)tick
 {
     [self fill];
+    [self prepare];
     mp_status h = [self engineStatus];          // listening comes first: downloads wait while the buffer is low
-    [[MPDownloads shared] hold:_playing && _loaded && !h.finished && (h.opening || h.buffered_ms < 12000)];
+    // ...and while the next track is being prepared, which matters more than they do
+    [[MPDownloads shared] hold:(_playing && _loaded && !h.finished && (h.opening || h.buffered_ms < 12000)) ||
+                               (_prep && mp_prep_busy(_prep))];
     // from the first track that carries loudness data on, those without follow the chosen level
     if (_player && mp_player_seen_gain(_player)) MPLevellingFound();
     if (!_loaded) return;
@@ -1103,6 +1257,18 @@ static int MPFadeC(void *ctx, int from, int to)
     if (s.underruns != _loggedUnder) {
         _loggedUnder = s.underruns;
         MPDiag(@"buffer underrun #%u", s.underruns);
+    }
+    if (!_soundLogged && s.first_ms >= 0) {
+        _soundLogged = YES;
+        MPDiag(@"first sound after %d ms%@", s.first_ms, s.prepared ? @" (prepared)" : @"");
+    }
+    if (!_waitLogged && s.wait_ms >= 0) {
+        _waitLogged = YES;
+        MPDiag(@"server answered in %d ms%@", s.wait_ms, s.prepared ? @" (after the prepared part)" : @"");
+    }
+    if (s.late_calls != _loggedLate) {
+        _loggedLate = s.late_calls;
+        MPDiag(@"late audio callback #%u (longest %u ms)", s.late_calls, s.late_max_ms);
     }
     if (s.item >= 0) {
         BOOL changed = s.item != _currentItem;

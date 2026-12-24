@@ -327,3 +327,13 @@
 "artist.about" = "Biography";
 "artist.more" = "Continue";
 "artist.similar" = "Similar artists";
+
+/* preparing the next track, slow server */
+"now.slow" = "The server is responding slowly…";
+"settings.prepare" = "Prepare the next track";
+"settings.prepareNote" = "Preparing the next track keeps its first seconds ready, using a little memory and data. Not used on a mobile network.";
+
+/* compressed format */
+"settings.compressed" = "Compressed format";
+"format.convertedAac" = "%@ converted to AAC %d";
+"settings.compressedNote" = "Used when the server converts: reduced quality, or a file the app cannot play as it is. If the server cannot send AAC, MP3 is used. Applies from the next track or seek. Downloads stay MP3.";

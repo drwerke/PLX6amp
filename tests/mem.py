@@ -33,13 +33,17 @@ class H(socketserver.BaseRequestHandler):
                 one, _, req = req.partition(b"\r\n\r\n")
                 lines = one.decode().split("\r\n")
                 path = lines[0].split()[1]
-                start = 0
+                start, end, ranged = 0, None, False
                 for l in lines:
                     if l.lower().startswith("range: bytes="):
-                        start = int(l.split("=")[1].split("-")[0])
+                        a, _, b = l.split("=")[1].partition("-")
+                        start, end, ranged = int(a), int(b) if b else None, True
                 body = FILES[int(path[6:])] if path.startswith("/flac/") else b"{}" * 200
-                s.sendall(("HTTP/1.1 %s\r\nContent-Length: %d\r\n\r\n" %
-                           ("206 Partial Content" if start else "200 OK", len(body) - start)).encode() + body[start:])
+                end = len(body) - 1 if end is None else min(end, len(body) - 1)
+                extra = "Content-Range: bytes %d-%d/%d\r\n" % (start, end, len(body)) if ranged else ""
+                s.sendall(("HTTP/1.1 %s\r\nContent-Length: %d\r\n%s\r\n" %
+                           ("206 Partial Content" if ranged else "200 OK", end + 1 - start, extra)).encode()
+                          + body[start:end + 1])
         except (OSError, ValueError):
             pass
 
