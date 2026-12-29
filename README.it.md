@@ -122,6 +122,19 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 3. Nel diario la riga "decision (AAC asked)" dice contenitore e codec scelti dal server; "asking MP3" indica il ripiego.
 4. Tornare a MP3: tutto come nella 0.6.1.
 
+### 0.6.5: download in AAC (in parte)
+
+Fatto sul 3GS il 2026-12-29: tre brani FLAC scaricati in AAC 256 da un server vero e ascoltati in modalità aereo; 14 avvii e
+spostamenti, suono entro 0,5 s, nessun errore. Restano da fare: precisione del punto dopo uno spostamento, passaggio
+naturale al brano dopo, dissolvenza, livellamento e i punti 4 e 5.
+
+1. Impostazioni, Download, «Formato compresso» AAC: le voci di qualità diventano «AAC …». Lo streaming non cambia.
+2. Scaricare un album FLAC a 256: nel diario "decision (AAC asked)"; segni di avanzamento fino a ✓.
+3. In modalità aereo: ascolto, avanti e indietro con la barra del tempo (il punto deve essere giusto), durata, passaggio al
+   brano dopo, dissolvenza, volume livellato.
+4. Con brani MP3 già scaricati: restano com'erano e si ascoltano.
+5. Chiudere l'app a metà di un download AAC e riaprirla: riparte e finisce in AAC.
+
 ### 0.6.3: spostarsi dentro un FLAC (fatto sul 3GS: 0,9-1,4 s, passaggio al brano dopo senza pause)
 
 1. Spostarsi con la barra del tempo: avanti, indietro, vicino alla fine, più volte di seguito. Nel diario "seek: N requests, K KB, M ms".

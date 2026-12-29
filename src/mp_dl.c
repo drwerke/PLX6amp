@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later
  * Copyright (C) 2026 PLX6amp contributors */
 #include "mp_dl.h"
+#include "mp_adts.h"
+#include "mp_fmt.h"
 #include "mp_mp3.h"
 #include <dirent.h>
 #include <errno.h>
@@ -375,16 +377,25 @@ static void save_coll(mp_dl *d, const char *server, const char *key)
     free(w.p);
 }
 
+/* the other name a converted file of this track can have */
+static const char *other_ext(const char *ext) { return !strcmp(ext, "aac") ? "mp3" : "aac"; }
+
 /* io held. The audio is renamed first: a crash half way never brings a removed track back */
 static void delete_files(mp_dl *d, const mp_dl_item *it)
 {
-    char path[1100], del[1120];
+    char path[1100], del[1120], del2[1120] = "";
     make_path(d, path, sizeof path, 't', it->server, it->key, it->ext);
     snprintf(del, sizeof del, "%s.del", path);
     rename(path, del);
+    if (it->converted) {
+        make_path(d, path, sizeof path, 't', it->server, it->key, other_ext(it->ext));
+        snprintf(del2, sizeof del2, "%s.del", path);
+        rename(path, del2);
+    }
     make_path(d, path, sizeof path, 't', it->server, it->key, "rec");
     unlink(path);
     unlink(del);
+    if (del2[0]) unlink(del2);
     make_path(d, path, sizeof path, 't', it->server, it->key, "part");
     unlink(path);
 }
@@ -530,6 +541,17 @@ static void repair(mp_dl *d)
     for (i = 0; i < d->ntr; i++) {
         track *t = d->tr[i];
         long long size;
+        /* A converted file is found under either name: the program may have stopped between giving the file its name
+         * and writing the record, or the record was rebuilt from a collection. With neither it is mp3 again. */
+        if (t->it.converted) {
+            make_path(d, path, sizeof path, 't', t->it.server, t->it.key, t->it.ext);
+            if (file_size(path) < 0) {
+                const char *found = other_ext(t->it.ext);
+                make_path(d, path, sizeof path, 't', t->it.server, t->it.key, found);
+                if (file_size(path) < 0) found = "mp3";
+                if (strcmp(t->it.ext, found)) { snprintf(t->it.ext, sizeof t->it.ext, "%s", found); t->rebuilt = 1; }
+            }
+        }
         make_path(d, path, sizeof path, 't', t->it.server, t->it.key, t->it.ext);
         size = file_size(path);
         if (size >= 0 && !t->it.converted && t->expected > 0 && size != t->expected) { set_aside(path); size = -1; }
@@ -939,6 +961,16 @@ int mp_dl_path(mp_dl *d, const char *server, const char *key, char *path, size_t
     return ok && file_size(path) >= 0;
 }
 
+int mp_dl_converted_kbps(mp_dl *d, const char *server, const char *key)
+{
+    int i, kbps = 0;
+    pthread_mutex_lock(&d->mu);
+    i = server && key ? find_track(d, server, key) : -1;
+    if (i >= 0 && d->tr[i]->state == MP_DL_DONE && d->tr[i]->it.converted) kbps = d->tr[i]->it.kbps ? d->tr[i]->it.kbps : 320;
+    pthread_mutex_unlock(&d->mu);
+    return kbps;
+}
+
 void mp_dl_rg(mp_dl *d, const char *server, const char *key, mp_rg *rg)
 {
     int i;
@@ -1015,7 +1047,7 @@ int mp_dl_collection(mp_dl *d, const char *server, const char *key, int *done, i
 /* ---- the download thread ---- */
 
 /* what one attempt ends with, besides the MP_DL_E_* codes */
-enum { R_DONE = 0, R_CANCEL = -1, R_FULL_LIMIT = -2, R_FULL_DISK = -3, R_AGAIN = -4 };
+enum { R_DONE = 0, R_CANCEL = -1, R_FULL_LIMIT = -2, R_FULL_DISK = -3, R_AGAIN = -4, R_NO_AAC = -5 };
 
 typedef struct {
     mp_dl_item it;                /* copy, meta owned */
@@ -1024,6 +1056,8 @@ typedef struct {
     long long had;                /* bytes already on disk when the attempt began */
     char part[1100];
     mp_rg rg;
+    int aac;                      /* this attempt asked for AAC */
+    const char *ext;              /* name the finished file gets */
 } job;
 
 static int cancelled(mp_dl *d) { return __atomic_load_n(&d->cancel, __ATOMIC_ACQUIRE); }
@@ -1077,6 +1111,25 @@ static int complete_mp3(const job *j, int framed)
     /* a transcoder session closed by the server can end the stream cleanly: compare the length in time */
     if (dur > 0) return m.ms >= dur - 2500 - dur / 500;
     return framed;
+}
+
+static int complete_aac(const job *j, int framed)
+{
+    mp_adts_info m;
+    long long dur = j->it.duration_ms;
+    if (!mp_adts_scan(j->part, -1, &m) || m.truncated || m.lead || m.junk > 4096) return 0;
+    if (dur > 0) return m.ms >= dur - 2500 - dur / 500;
+    return framed;
+}
+
+/* A converted stream that ended properly: its bytes say what it is. A server asked for AAC may answer with MP3, which
+ * is kept if complete. */
+static int check_converted(job *j, int framed)
+{
+    j->ext = "mp3";
+    if (j->aac && complete_aac(j, framed)) { j->ext = "aac"; return R_DONE; }
+    if (complete_mp3(j, framed)) return R_DONE;
+    return j->aac ? R_NO_AAC : MP_DL_E_INCOMPLETE;
 }
 
 /* the tags of an MP3 or AAC file on disk: a resume by position would not read them again */
@@ -1148,6 +1201,7 @@ static int fetch(mp_dl *d, job *j)
     res = d->cfg.resolve(d->cfg.ctx, &j->it, src, &d->cancel);
     if (cancelled(d)) { res = R_CANCEL; goto out; }
     if (res != 1) { res = res ? MP_DL_E_REFUSED : MP_DL_E_NET; goto out; }
+    j->aac = src->aac && j->it.converted == MP_DL_TO_AAC;
     if (off > 0) {
         size_t l = strlen(src->headers);
         snprintf(src->headers + l, sizeof src->headers - l, "Range: bytes=%lld-\r\n", off);
@@ -1157,7 +1211,11 @@ static int fetch(mp_dl *d, job *j)
     if (!h) { res = mp_err_is_network(info.err) ? MP_DL_E_NET : MP_DL_E_HTTP; goto out; }
     if (info.status == 416 && off > 0) { unlink(j->part); progress(d, j, 0, 0, 0); res = R_AGAIN; goto out; }
     if (info.status >= 502 && info.status <= 504) { res = MP_DL_E_NET; goto out; }      /* server busy: wait */
-    if (info.status != 200 && !(info.status == 206 && off > 0)) { res = MP_DL_E_HTTP; goto out; }
+    if (info.status != 200 && !(info.status == 206 && off > 0)) {
+        /* by the rules of the streaming fallback: busy servers and the sign-in say nothing about the format */
+        res = j->aac && mp_fmt_weight(info.status) != MP_FMT_PASSING ? R_NO_AAC : MP_DL_E_HTTP;
+        goto out;
+    }
     if (info.status == 200) off = 0;                        /* the Range was ignored: from the start */
     length = mp_http_length(h);
     framed = mp_http_chunked(h) || length >= 0;
@@ -1203,7 +1261,7 @@ static int fetch(mp_dl *d, job *j)
        otherwise hold up the queue for ever */
     else if (n < 0) res = mp_err_is_network((int)-n) && !j->it.converted ? MP_DL_E_NET : MP_DL_E_INCOMPLETE;
     else if (fsync(fd)) res = MP_DL_E_DISK;
-    else if (j->it.converted) res = complete_mp3(j, framed) ? R_DONE : MP_DL_E_INCOMPLETE;
+    else if (j->it.converted) res = check_converted(j, framed);
     else res = total > 0 && have != total ? MP_DL_E_INCOMPLETE : R_DONE;
     if (res == R_DONE && j->it.converted) {
         mp_http_close(h);
@@ -1237,8 +1295,14 @@ static void finish(mp_dl *d, job *j, int res)
         track *t = d->tr[i];
         keep = 1;
         if (res == R_DONE) {
-            make_path(d, path, sizeof path, 't', t->it.server, t->it.key, t->it.ext);
+            make_path(d, path, sizeof path, 't', t->it.server, t->it.key, j->ext);
             if (rename(j->part, path)) res = MP_DL_E_DISK;
+            else if (t->it.converted) {
+                char old[1100];
+                make_path(d, old, sizeof old, 't', t->it.server, t->it.key, other_ext(j->ext));
+                unlink(old);
+                snprintf(t->it.ext, sizeof t->it.ext, "%s", j->ext);
+            }
         }
         if (res == R_DONE) {
             long long size = file_size(path);
@@ -1249,6 +1313,9 @@ static void finish(mp_dl *d, job *j, int res)
             t->state = MP_DL_QUEUED;
             if (j->it.converted) { unlink(j->part); t->bytes = 0; }
             else { long long size = file_size(j->part); t->bytes = size > 0 ? size : 0; }
+            /* Once, and for good (the record says so): no loop between the two formats. A cut stream is given one
+             * more try in AAC first. The memory of refusals that streaming uses is not touched. */
+            if (res == R_NO_AAC || (j->aac && res == MP_DL_E_INCOMPLETE && t->tries >= 1)) t->it.converted = MP_DL_TO_MP3;
             if (res == R_FULL_LIMIT) d->full = MP_DL_FULL_LIMIT;
             else if (res == R_FULL_DISK) d->full = MP_DL_FULL_DISK;
             else if (res == MP_DL_E_NET) {                   /* the network: wait longer each time, never give up */
@@ -1291,6 +1358,8 @@ static void *run(void *arg)
             j.uid = t->uid;
             j.expected = t->expected;
             j.had = t->bytes;
+            j.aac = 0;
+            j.ext = j.it.ext;
             make_path(d, j.part, sizeof j.part, 't', t->it.server, t->it.key, "part");
             t->state = MP_DL_ACTIVE;
             d->active = t->uid;

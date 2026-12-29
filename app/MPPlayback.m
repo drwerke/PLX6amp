@@ -32,7 +32,7 @@ NSString *const MPPrepareNextKey = @"prepareNext";
 NSString *const MPCompressedAACKey = @"compressedAAC";
 
 // how a track was actually opened (mp_track.mode): the kind, and the kbps asked for when the server converts
-enum { MP_MODE_ORIGINAL = 1, MP_MODE_LOCAL, MP_MODE_MP3, MP_MODE_AAC };
+enum { MP_MODE_ORIGINAL = 1, MP_MODE_LOCAL, MP_MODE_MP3, MP_MODE_AAC, MP_MODE_LOCAL_MP3, MP_MODE_LOCAL_AAC };
 #define MP_MODE(kind, kbps) ((kind) << 16 | (kbps))
 
 #define SLOW_AFTER 5            // seconds without sound before saying that the server is slow
@@ -310,7 +310,8 @@ static BOOL MPFetchOne(NSString *url, NSString *headers, uint32_t index, NSDicti
     if (!t) return -1;
     // a downloaded file is used whenever there is one, with or without a server
     if (!attempt && [[MPDownloads shared] resolveLocal:t start:startMs into:out canFallBack:srv != nil]) {
-        out->mode = MP_MODE(MP_MODE_LOCAL, 0);
+        int kbps = [[MPDownloads shared] convertedKbps:t];
+        out->mode = MP_MODE(!kbps ? MP_MODE_LOCAL : out->codec == &mp_codec_aac ? MP_MODE_LOCAL_AAC : MP_MODE_LOCAL_MP3, kbps);
         return 1;
     }
     [[MPDownloads shared] hold:YES];     // the stream and its tags come before any download
@@ -521,6 +522,10 @@ static int MPKeepPreparing(void *player)      // fetch thread
     switch (mode >> 16) {
         case MP_MODE_ORIGINAL: return [NSString stringWithFormat:L(@"format.original"), codec];
         case MP_MODE_LOCAL: return [NSString stringWithFormat:L(@"format.local"), codec];
+        case MP_MODE_LOCAL_MP3:     // what the file is, not what it was converted from
+        case MP_MODE_LOCAL_AAC:
+            return [NSString stringWithFormat:L(@"format.local"), [NSString stringWithFormat:@"%@ %d",
+                       mode >> 16 == MP_MODE_LOCAL_AAC ? @"AAC" : @"MP3", mode & 0xffff]];
         case MP_MODE_MP3: return [NSString stringWithFormat:L(@"format.converted"), codec, mode & 0xffff];
         case MP_MODE_AAC: return [NSString stringWithFormat:L(@"format.convertedAac"), codec, mode & 0xffff];
         default: return codec ?: @"";

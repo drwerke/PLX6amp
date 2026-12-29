@@ -18,9 +18,12 @@ gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,und
 python3 -B tests/run.py "$OUT/mp_test" "$OUT/tmp"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/dl_test" \
-    tests/t_dl.c src/mp_dl.c src/mp_mp3.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_fmt.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_flacseek.c src/mp_gain.c src/tgl_resample.c \
+    tests/t_dl.c src/mp_dl.c src/mp_adts.c src/mp_mp3.c src/mp_net.c src/mp_stream.c src/mp_player.c src/mp_fmt.c src/mp_eq.c src/mp_xfade.c src/mp_flac.c src/mp_flacseek.c src/mp_gain.c src/tgl_resample.c \
     "$HOSSL/libssl.a" "$HOSSL/libcrypto.a" -lpthread -ldl -lm
 python3 -B tests/dl.py "$OUT/dl_test" "$OUT/dltmp"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/adts_test" \
+    tests/t_adts.c src/mp_adts.c
+"$OUT/adts_test" "$OUT/adts.aac"
 gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/index_test" \
     tests/t_index.c src/mp_index.c
 "$OUT/index_test"

@@ -198,7 +198,8 @@
 "dl.space" = "Space used";
 "dl.limit" = "Space limit";
 "dl.cellular" = "Use mobile data";
-"dl.qualityNote" = "Applies to new downloads. MP3 is converted by the server; an interrupted conversion starts again.";
+"dl.qualityNote" = "Applies to new downloads. When the server converts, an interrupted conversion starts again.";
+"dl.formatNote" = "Used when the server converts a new download. Downloads already saved or queued keep their format. If the server cannot send AAC, MP3 is downloaded.";
 "dl.limitNote" = "300 MB are always left free on the device. Downloads are never removed automatically.";
 "dl.cellularNote" = "Off: downloads only use Wi-Fi.";
 
@@ -336,4 +337,4 @@
 /* compressed format */
 "settings.compressed" = "Compressed format";
 "format.convertedAac" = "%@ converted to AAC %d";
-"settings.compressedNote" = "Used when the server converts: reduced quality, or a file the app cannot play as it is. If the server cannot send AAC, MP3 is used. Applies from the next track or seek. Downloads stay MP3.";
+"settings.compressedNote" = "Used when the server converts: reduced quality, or a file the app cannot play as it is. If the server cannot send AAC, MP3 is used. Applies from the next track or seek. Downloads have their own format setting.";

@@ -1,4 +1,4 @@
-# PLX6amp 0.6.4
+# PLX6amp 0.6.5
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -19,7 +19,7 @@ Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are 
 
 ## Status
 
-**0.6.4 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.6.5 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -42,10 +42,11 @@ Tried with earlier versions only: sign-in, original FLAC, library-wide shuffle, 
 0.5.0 has been opened on the 3GS with FLAC playback and no crash; the history was checked against a real server. Lyrics,
 statistics and the other new screens have been seen on the 3GS with the demonstration server only.
 
-0.6.0 to 0.6.4 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
+0.6.0 to 0.6.5 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
 next track was used, a real server converted to MP3 and AAC at 320 and 192 kbps, no errors or crashes. RAM 15-17 MB. Consecutive FLAC tracks play without a gap, converted AAC tracks with a very short one.
+Three tracks downloaded in AAC 256 (0.6.5) played without a network, with sound within 0.5 s at every start or jump.
 
-**Not confirmed on a device yet:** going back to the local network during playback (0.6.4), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
+**Not confirmed on a device yet:** closing the app during an AAC download, crossfade and volume levelling with downloaded AAC, MP3 downloads made by earlier versions (0.6.5), going back to the local network during playback (0.6.4), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
 armv7s, the audio output picker (0.5.1), lyrics from a real server (how it answers is
 partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
@@ -64,8 +65,8 @@ on a mobile network since 0.4.0.
 - Queue: play now / next / add, reorder, remove, shuffle, repeat; queue and position are restored after a restart.
 - Gapless consecutive FLAC, seeking, resume after a dropped connection; original MP3 and AAC played directly when the chosen
   quality allows it. Separate quality at home (default: original) and away (default: MP3 320).
-- Offline downloads: albums, playlists, Favorites and single songs, original or MP3 320 / 192 / 128 converted by the server
-  (default 320), one file at a time, listening first, Wi-Fi only unless allowed, with a space limit (default 1 GB). A
+- Offline downloads: albums, playlists, Favorites and single songs, original or 320 / 256 / 192 / 128 converted by the
+  server in MP3 (default) or AAC, a choice separate from the one for listening (default 320), one file at a time, listening first, Wi-Fi only unless allowed, with a space limit (default 1 GB). A
   "Downloads" page works without a network; downloaded files are also used during normal listening. Plays made offline
   are reported later, once.
 - Ten-band equaliser with presets, automatic preamp against clipping, heard at once. Crossfade between tracks (off by
@@ -84,7 +85,7 @@ on a mobile network since 0.4.0.
 - Artist pages with the most played tracks, biography and similar artists, from your server only.
 - The start of the next track is prepared in advance (at most 512 KB, 1.5 MB with more memory; not on a mobile network;
   can be turned off).
-- Conversions by the server in MP3 (default) or AAC, with fallback to MP3; downloads are converted to MP3 only.
+- Conversions by the server in MP3 (default) or AAC, with fallback to MP3, chosen separately for listening and downloads.
 - Artwork cache, lock screen artwork and controls, headset controls, playback reported to the server.
 - English, Italian, French, Spanish and German, selectable in Settings. French, Spanish and German are machine translations
   not reviewed by native speakers.
@@ -179,7 +180,9 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 - Downloads go on in the background while music plays; otherwise iOS 6 grants about 10 minutes and they then pause, also
   after the sleep timer has stopped the music.
 - A converted download has no length and cannot resume. It is accepted only if the stream ends properly, contains whole
-  MP3 frames and is not shorter than the track by more than about 2.5 s: a smaller cut would go unnoticed.
+  MP3 or AAC (ADTS) frames and is not shorter than the track by more than about 2.5 s: a smaller cut would go unnoticed.
+  An AAC that fails this check is downloaded once more, in MP3. That second attempt has only been
+  tested on the computer: the server used for the tests on the 3GS always sent valid AAC.
 - M4A originals are converted. A downloaded album, playlist or Favorites list does not follow later changes on its own
   (remove and download it again; playlists have "Update download"); there is one Favorites download per server. Downloads are kept when signing out. Offline plays
   reach the server with the time of the report.

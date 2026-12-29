@@ -15,6 +15,7 @@ extern NSString *const MPDownloadsChanged;      // at most about once a second
 
 @property (nonatomic) BOOL paused;
 @property (nonatomic) int qualityKbps;          // 0 = original
+@property (nonatomic) BOOL aac;                 // new conversions in AAC instead of MP3 (own setting, not streaming's)
 @property (nonatomic) BOOL cellular;            // also download on mobile data
 @property (nonatomic) NSUInteger limitMB;
 
@@ -44,6 +45,7 @@ extern NSString *const MPDownloadsChanged;      // at most about once a second
 
 // playback (any thread)
 - (BOOL)hasTrack:(NSDictionary *)track;
+- (int)convertedKbps:(NSDictionary *)track;     // quality of a downloaded conversion, 0 = original
 - (BOOL)resolveLocal:(NSDictionary *)track start:(long long)ms into:(mp_track *)out canFallBack:(BOOL)fallback;
 - (void)hold:(BOOL)hold;                        // playback needs the network
 

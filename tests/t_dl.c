@@ -31,10 +31,20 @@ static void check(const char *name, int ok)
     fflush(stdout);
 }
 
+static int asked_aac, asked_mp3;     /* attempts at converted tracks, by the format asked */
+
 static int resolve(void *ctx, const mp_dl_item *it, mp_dl_source *out, int *cancel)
 {
     (void)ctx; (void)cancel;
     snprintf(out->url, sizeof out->url, "%s%.*s", URL, (int)it->meta_len, (const char *)it->meta);
+    /* the app asks for AAC when the item says so; "/aacdecided" is a server that answers the decision with MP3 */
+    if (it->converted) {
+        int aac = it->converted == MP_DL_TO_AAC;
+        snprintf(out->url + strlen(out->url), sizeof out->url - strlen(out->url), "?aac=%d", aac);
+        out->aac = aac && !strstr(out->url, "/aacdecided");
+        if (aac) asked_aac++;
+        else asked_mp3++;
+    }
     snprintf(out->headers, sizeof out->headers, "X-Test: 1\r\n");
     if (tag_path && it->converted) {
         snprintf(out->tags_url, sizeof out->tags_url, "%s%s", URL, tag_path);
@@ -148,7 +158,7 @@ static int is_body(const char *path)
 static int done_file(mp_dl *d, const char *key)
 {
     char p[1100], ext[8];
-    return mp_dl_path(d, "srv1", key, p, sizeof p, ext) && is_body(p);
+    return mp_dl_path(d, "srv1", key, p, sizeof p, ext) && is_body(p) && !mp_dl_converted_kbps(d, "srv1", key);
 }
 
 static void garbage(const char *path)
@@ -433,6 +443,181 @@ static void hostile(void)
     mp_dl_close(d);
 }
 
+#define ADTS_N (224 * 371)
+#define MP3_N (200 * FRAME + 20)
+
+typedef struct { char key[MP_DL_ID], ext[8]; int converted, found; } format;
+static void find_format(void *ctx, const mp_dl_item *it, const mp_dl_info *n, int single)
+{
+    format *f = ctx;
+    (void)n; (void)single;
+    if (strcmp(it->key, f->key)) return;
+    strcpy(f->ext, it->ext);
+    f->converted = it->converted;
+    f->found++;
+}
+
+/* what the index says of a track, and that the folder agrees */
+static int is_format(mp_dl *d, const char *key, const char *ext, int converted)
+{
+    format f;
+    char p[1100], e[8], name[64], other[64];
+    memset(&f, 0, sizeof f);
+    snprintf(f.key, sizeof f.key, "%s", key);
+    mp_dl_tracks(d, find_format, &f);
+    snprintf(name, sizeof name, "t.srv1.%s.%s", key, ext);
+    snprintf(other, sizeof other, "t.srv1.%s.%s", key, strcmp(ext, "aac") ? "aac" : "mp3");
+    if (f.found != 1 || strcmp(f.ext, ext) || f.converted != converted) return 0;
+    if (info(d, key).state != MP_DL_DONE) return size_of(in_dir(name)) < 0 && size_of(in_dir(other)) < 0;
+    return mp_dl_path(d, "srv1", key, p, sizeof p, e) && !strcmp(e, ext) && size_of(in_dir(name)) > 0
+        && size_of(in_dir(other)) < 0;
+}
+
+static mp_dl_item aac_item(const char *key, const char *path)
+{
+    mp_dl_item it = item(key, path, "mp3", MP_DL_TO_AAC, 0, 5200);
+    return it;
+}
+
+static void copy_file(const char *from, const char *to)
+{
+    char b[8192];
+    size_t n;
+    FILE *a = fopen(from, "rb"), *z = fopen(to, "wb");
+    while (a && z && (n = fread(b, 1, sizeof b, a)) > 0) fwrite(b, 1, n, z);
+    if (a) fclose(a);
+    if (z) fclose(z);
+}
+
+/* one AAC download that must end in `ext`, after so many attempts in each format */
+static void one(mp_dl *d, const char *name, const char *key, const char *path, const char *ext, int converted,
+                int aac, int mp3)
+{
+    mp_dl_item it = aac_item(key, path);
+    int ok;
+    asked_aac = asked_mp3 = 0;
+    mp_dl_add(d, &it);
+    ok = wait_state(d, key, MP_DL_DONE, 10000) && is_format(d, key, ext, converted) && asked_aac == aac && asked_mp3 == mp3
+        && info(d, key).bytes == (strcmp(ext, "aac") ? MP3_N : ADTS_N);
+    if (!ok) printf("      asked AAC %d, MP3 %d, state %d\n", asked_aac, asked_mp3, info(d, key).state);
+    check(name, ok);
+}
+
+static void aac(void)
+{
+    mp_dl *d;
+    mp_dl_item it, t[2];
+    int done, failed;
+    fresh("aac");
+    d = open_dl(1);
+    one(d, "AAC asked and received: .aac in the index and on disk", "1", "/aacok/a", "aac", MP_DL_TO_AAC, 1, 0);
+    one(d, "MP3 sent instead of AAC: kept as .mp3, no second request", "2", "/aacmp3/a", "mp3", MP_DL_TO_AAC, 1, 0);
+    one(d, "server decides on MP3: kept as .mp3", "3", "/aacdecided/a", "mp3", MP_DL_TO_AAC, 1, 0);
+    one(d, "AAC refused (400): MP3 at once", "4", "/aacrefuse/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "AAC fails (500): MP3", "5", "/aacerror/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "empty 200 answer: MP3, once", "6", "/aacempty/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "not audio: MP3, once", "7", "/aacjunk/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "ADTS with the last frame cut: MP3", "8", "/aacframe/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "ADTS ending cleanly but too short: MP3", "9", "/aacshort/a", "mp3", MP_DL_TO_MP3, 1, 1);
+    one(d, "AAC cut on the way twice: then MP3", "10", "/aaccut/a", "mp3", MP_DL_TO_MP3, 2, 1);
+    one(d, "AAC cut once: redone, still AAC", "11", "/aaconce/a", "aac", MP_DL_TO_AAC, 2, 0);
+    one(d, "busy server: waits, still AAC", "12", "/aacbusy/a", "aac", MP_DL_TO_AAC, 3, 0);
+
+    it = aac_item("13", "/aacbad/a");
+    asked_aac = asked_mp3 = 0;
+    mp_dl_add(d, &it);
+    check("neither format works: fails as usual, AAC tried once, no loop",
+          wait_state(d, "13", MP_DL_FAILED, 15000) && info(d, "13").error == MP_DL_E_INCOMPLETE && asked_aac == 1
+          && asked_mp3 == 5 && is_format(d, "13", "mp3", MP_DL_TO_MP3) && size_of(in_dir("t.srv1.13.part")) < 0);
+
+    it = item("1", "/conv/a", "mp3", MP_DL_TO_MP3, 0, 5200);
+    asked_aac = asked_mp3 = 0;
+    mp_dl_add(d, &it);
+    check("added again as MP3: the one file there stays", is_format(d, "1", "aac", MP_DL_TO_AAC) && !asked_mp3);
+    mp_dl_close(d);
+    d = open_dl(0);
+    check("formats survive a restart", is_format(d, "1", "aac", MP_DL_TO_AAC) && is_format(d, "2", "mp3", MP_DL_TO_AAC)
+          && is_format(d, "4", "mp3", MP_DL_TO_MP3));
+    it = aac_item("1", "/aacok/a");
+    check("quality of a conversion; none for what is not stored", mp_dl_converted_kbps(d, "srv1", "1") == (it.kbps ? it.kbps : 320)
+          && !mp_dl_converted_kbps(d, "srv1", "13") && !mp_dl_converted_kbps(d, "srv1", "99"));
+    mp_dl_remove(d, "srv1", "1");
+    check("removing an AAC download deletes it", info(d, "1").state == MP_DL_NONE && size_of(in_dir("t.srv1.1.aac")) < 0
+          && size_of(in_dir("t.srv1.1.rec")) < 0);
+    copy_file(in_dir("t.srv1.11.aac"), in_dir("t.srv1.11.mp3"));
+    mp_dl_remove(d, "srv1", "11");
+    check("a leftover under the other name goes too", size_of(in_dir("t.srv1.11.aac")) < 0
+          && size_of(in_dir("t.srv1.11.mp3")) < 0);
+    mp_dl_remove_all(d);
+    check("delete all empties the folder", files_in(dir) == 0);
+    mp_dl_close(d);
+
+    /* stopped between the rename of the file and the writing of the record: the record still says queued, mp3 */
+    fresh("aacstop");
+    d = open_dl(0);
+    it = aac_item("1", "/aacok/b");
+    mp_dl_add(d, &it);
+    mp_dl_close(d);
+    copy_file(in_dir("t.srv1.1.rec"), in_dir("before"));
+    d = open_dl(1);
+    wait_state(d, "1", MP_DL_DONE, 5000);
+    mp_dl_close(d);
+    copy_file(in_dir("before"), in_dir("t.srv1.1.rec"));
+    asked_aac = asked_mp3 = 0;
+    d = open_dl(0);
+    check("stopped before the record was written: the .aac file is found", is_format(d, "1", "aac", MP_DL_TO_AAC));
+    mp_dl_close(d);
+    d = open_dl(0);
+    check("and the record then says so", is_format(d, "1", "aac", MP_DL_TO_AAC));
+    unlink(in_dir("t.srv1.1.aac"));
+    mp_dl_close(d);
+    d = open_dl(0);
+    check("AAC file lost: queued again, mp3 until there is a new one",
+          info(d, "1").state == MP_DL_QUEUED && is_format(d, "1", "mp3", MP_DL_TO_AAC));
+    mp_dl_remove_all(d);
+    mp_dl_close(d);
+
+    /* stopped half way through an AAC stream */
+    d = open_dl(1);
+    it = aac_item("1", "/aacslow/a");
+    mp_dl_add(d, &it);
+    check("AAC in progress is a .part", wait_bytes(d, "1", 4000) && size_of(in_dir("t.srv1.1.part")) > 0
+          && size_of(in_dir("t.srv1.1.aac")) < 0);
+    mp_dl_close(d);
+    d = open_dl(1);
+    check("after a restart half way: from the start, in AAC", wait_state(d, "1", MP_DL_DONE, 10000)
+          && is_format(d, "1", "aac", MP_DL_TO_AAC) && info(d, "1").bytes == ADTS_N && settles_at(dir, 3));   /* and "before" */
+    mp_dl_remove_all(d);
+    mp_dl_add(d, &it);
+    wait_bytes(d, "1", 4000);
+    mp_dl_remove(d, "srv1", "1");
+    usleep(300000);
+    check("removed half way: nothing left", info(d, "1").state == MP_DL_NONE && settles_at(dir, 1));
+    mp_dl_close(d);
+
+    /* two collections sharing a track, asked with different formats */
+    fresh("aaccoll");
+    d = open_dl(1);
+    t[0] = aac_item("1", "/aacok/c");
+    t[1] = item("1", "/aacok/c", "mp3", MP_DL_TO_MP3, 0, 5200);
+    mp_dl_add_collection(d, "srv1", "a1", "album", 5, t, 1);
+    mp_dl_add_collection(d, "srv1", "p1", "list", 4, t + 1, 1);
+    check("shared track: one file, in the format it was added with",
+          wait_state(d, "1", MP_DL_DONE, 5000) && is_format(d, "1", "aac", MP_DL_TO_AAC) && mp_dl_usage(d) == ADTS_N);
+    mp_dl_remove_collection(d, "srv1", "a1");
+    check("still wanted by the other collection", is_format(d, "1", "aac", MP_DL_TO_AAC)
+          && mp_dl_collection(d, "srv1", "p1", &done, &failed) == 1 && done == 1);
+    mp_dl_close(d);
+    /* the record is rebuilt from the collection that says MP3 */
+    garbage(in_dir("t.srv1.1.rec"));
+    d = open_dl(0);
+    check("record rebuilt from a collection: the .aac file is found", info(d, "1").state == MP_DL_DONE
+          && is_format(d, "1", "aac", MP_DL_TO_MP3));
+    mp_dl_remove_collection(d, "srv1", "p1");
+    check("deleting the last collection deletes the file", size_of(in_dir("t.srv1.1.aac")) < 0);
+    mp_dl_close(d);
+}
+
 /* a downloaded file played by the engine */
 static char local[1100];
 static long long local_off, local_skip;
@@ -624,6 +809,7 @@ int main(int argc, char **argv)
     space();
     control();
     collections();
+    aac();
     hostile();
     loudness();
     playback(argv[4]);

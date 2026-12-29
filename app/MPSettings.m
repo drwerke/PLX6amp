@@ -189,14 +189,6 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 
 #pragma mark - list of choices
 
-@interface MPChoiceController : UITableViewController <UIAlertViewDelegate>
-@property (nonatomic, copy) NSArray *labels, *values;
-@property (nonatomic, strong) id selected;
-@property (nonatomic, copy) void (^pick)(id value);
-@property (nonatomic, copy) NSString *note;      // footer
-@property (nonatomic, strong) id warnValue;      // value that asks for confirmation
-@end
-
 @implementation MPChoiceController {
     NSInteger _pending;
 }

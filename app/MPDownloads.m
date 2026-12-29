@@ -9,6 +9,7 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <SystemConfiguration/SystemConfiguration.h>
 #include <netinet/in.h>
+#include "mp_adts.h"
 #include "mp_find.h"
 #include "mp_flac.h"
 #include "mp_ios.h"
@@ -224,6 +225,13 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
 }
 - (void)setQualityKbps:(int)k { [[NSUserDefaults standardUserDefaults] setInteger:k forKey:@"dlQuality"]; }
 
+- (BOOL)aac { return [[NSUserDefaults standardUserDefaults] boolForKey:@"downloadAAC"]; }
+- (void)setAac:(BOOL)on
+{
+    [[NSUserDefaults standardUserDefaults] setBool:on forKey:@"downloadAAC"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
+
 - (BOOL)cellular { return [[NSUserDefaults standardUserDefaults] boolForKey:@"dlCellular"]; }
 - (void)setCellular:(BOOL)on
 {
@@ -371,10 +379,14 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     if (![[t objectForKey:@"k"] isEqualToString:[NSString stringWithUTF8String:it->key]]) return -1;
     mp_track *tr = calloc(1, sizeof *tr);
     if (!tr) return 0;
-    int r = MPResolveTrack(t, srv, it->converted ? it->kbps ?: 320 : 0, it->converted ? 1 : 0, 0, _session, nil, tr, cancel);
+    // AAC by what was chosen when the track was added; the refusals of this server are those streaming has met
+    NSString *aacServer = it->converted == MP_DL_TO_AAC ? [NSString stringWithUTF8String:it->server] : nil;
+    int r = MPResolveTrack(t, srv, it->converted ? it->kbps ?: 320 : 0, it->converted ? 1 : 0, 0, _session, aacServer,
+                           tr, cancel);
     if (r == 1 && !it->converted == !tr->at_offset) {
         strlcpy(out->url, tr->url, sizeof out->url);
         strlcpy(out->headers, tr->headers, sizeof out->headers);
+        out->aac = tr->codec == &mp_codec_aac_conv;
         // a converted file loses the tags: those of the original are saved with it
         int kind = 0;
         NSString *original = it->converted ? MPOriginalTagsURL(t, srv, &kind) : nil;
@@ -389,7 +401,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
 
 #pragma mark - adding and removing
 
-- (mp_dl_item)itemFor:(NSDictionary *)t server:(NSString *)sid meta:(NSData **)meta
+- (mp_dl_item)itemFor:(NSDictionary *)t server:(NSString *)sid aac:(BOOL)aac meta:(NSData **)meta
 {
     mp_dl_item it;
     memset(&it, 0, sizeof it);
@@ -401,7 +413,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     strlcpy(it.server, [sid UTF8String] ?: "", sizeof it.server);
     strlcpy(it.key, [[t objectForKey:@"k"] UTF8String] ?: "", sizeof it.key);
     strlcpy(it.ext, ext, sizeof it.ext);
-    it.converted = !direct;
+    it.converted = direct ? MP_DL_ORIGINAL : aac ? MP_DL_TO_AAC : MP_DL_TO_MP3;
     it.kbps = direct ? 0 : kbps ?: 320;
     it.size = direct ? [[t objectForKey:@"size"] longLongValue] : 0;
     it.duration_ms = [[t objectForKey:@"dur"] longLongValue];
@@ -420,6 +432,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
 
 - (void)add:(NSArray *)tracks collection:(NSDictionary *)coll server:(NSString *)sid
 {
+    BOOL aac = self.aac;                    // one format for the whole request
     dispatch_async(_work, ^{
         NSUInteger n = [tracks count];
         mp_dl_item *items = calloc(n, sizeof *items);
@@ -427,7 +440,7 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
         if (!items) return;
         for (NSUInteger i = 0; i < n; i++) {
             NSData *meta = nil;
-            items[i] = [self itemFor:[tracks objectAtIndex:i] server:sid meta:&meta];
+            items[i] = [self itemFor:[tracks objectAtIndex:i] server:sid aac:aac meta:&meta];
             [keep addObject:meta];
         }
         BOOL ok;
@@ -705,6 +718,13 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
     return [self localPath:t path:path size:sizeof path ext:ext];
 }
 
+- (int)convertedKbps:(NSDictionary *)t
+{
+    NSString *sid = [t objectForKey:@"sid"];
+    if (!sid) @synchronized (self) { sid = _sid; }
+    return _dl && sid ? mp_dl_converted_kbps(_dl, [sid UTF8String], [[t objectForKey:@"k"] UTF8String]) : 0;
+}
+
 - (BOOL)resolveLocal:(NSDictionary *)t start:(long long)ms into:(mp_track *)out canFallBack:(BOOL)fallback
 {
     char path[1100], ext[8];
@@ -723,10 +743,14 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
         mp_mp3_info m;
         out->positioned = 1;
         out->skip_ms = ms;
-        // MP3: start reading at the frame before the point wanted and drop only the rest
+        // MP3 and AAC: start reading at the frame before the point wanted and drop only the rest
+        mp_adts_info a;
         if (out->codec == &mp_codec_mp3 && mp_mp3_scan(path, ms > 100 ? ms - 100 : 0, &m)) {
             out->file_off = m.off;
             out->skip_ms = ms - m.off_ms;
+        } else if (out->codec == &mp_codec_aac && mp_adts_scan(path, ms > 100 ? ms - 100 : 0, &a)) {
+            out->file_off = a.off;
+            out->skip_ms = ms - a.off_ms;
         }
     }
     return YES;

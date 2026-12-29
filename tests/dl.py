@@ -39,6 +39,8 @@ def id3(frames):
 TAG_FLAC = b"fLaC" + block(0, b"\0" * 34) + block(4, vorbis(["REPLAYGAIN_TRACK_GAIN=-7.25 dB",
                                                            "REPLAYGAIN_TRACK_PEAK=0.5"]), True) + b"\0" * 1000
 TAG_MP3 = id3([("REPLAYGAIN_TRACK_GAIN", "-4.50 dB")]) + FRAME * 200
+# ADTS, AAC LC 44.1 kHz stereo: 224 frames of 371 bytes = 5.2 s
+ADTS = (b"\xff\xf1\x50\x80\x2e\x7f\xfc" + b"\x55" * 364) * 224
 
 
 class H(socketserver.BaseRequestHandler):
@@ -58,7 +60,8 @@ class H(socketserver.BaseRequestHandler):
                 if l.lower().startswith("range: bytes="):
                     rng = int(l.split("=")[1].split("-")[0])
             seen[path] = seen.get(path, 0) + 1
-            self.reply(s, path.split("/")[1], rng, seen[path])
+            self.asked_aac = "aac=1" in path
+            self.reply(s, path.split("/")[1].split("?")[0], rng, seen[path])
         except OSError:
             pass
 
@@ -123,9 +126,50 @@ class H(socketserver.BaseRequestHandler):
             chunked(MP3[:-100])
         elif kind == "convonce":
             chunked(MP3[:40000] if times == 1 else MP3, end=times > 1)
+        elif kind.startswith("aac"):
+            self.aac(kind, self.asked_aac, times, head, chunked)
         elif kind == "convclose":
             head("")
             s.sendall(MP3)
+        else:
+            head("Content-Length: 0\r\n", "404 Not Found")
+
+
+    # downloads asked in AAC: the query says which format the attempt asks for
+    def aac(self, kind, asked, times, head, chunked):
+        if kind == "aacbad":
+            chunked(b"<html>no</html>")
+        elif not asked or kind in ("aacmp3", "aacdecided"):
+            chunked(MP3)
+        elif kind == "aacok":
+            chunked(ADTS)
+        elif kind == "aacrefuse":
+            head("Content-Length: 0\r\n", "400 Bad Request")
+        elif kind == "aacerror":
+            head("Content-Length: 0\r\n", "500 Internal Server Error")
+        elif kind == "aacempty":
+            chunked(b"")
+        elif kind == "aacjunk":
+            chunked(b"this is not audio " * 500)
+        elif kind == "aacframe":
+            chunked(ADTS[:-100])
+        elif kind == "aacshort":
+            chunked(ADTS[:371 * 100])
+        elif kind == "aaccut":
+            chunked(ADTS[:40000], end=False)
+        elif kind == "aaconce":
+            chunked(ADTS[:40000] if times == 1 else ADTS, end=times > 1)
+        elif kind == "aacbusy" and times < 3:
+            head("Content-Length: 0\r\n", "503 Busy")
+        elif kind == "aacbusy":
+            chunked(ADTS)
+        elif kind == "aacslow":
+            head("Transfer-Encoding: chunked\r\n")
+            for p in range(0, len(ADTS), 4000):
+                c = ADTS[p:p + 4000]
+                self.request.sendall(b"%x\r\n" % len(c) + c + b"\r\n")
+                time.sleep(0.05)
+            self.request.sendall(b"0\r\n\r\n")
         else:
             head("Content-Length: 0\r\n", "404 Not Found")
 

@@ -198,7 +198,8 @@
 "dl.space" = "Spazio usato";
 "dl.limit" = "Limite di spazio";
 "dl.cellular" = "Usa la rete mobile";
-"dl.qualityNote" = "Vale per i nuovi download. L’MP3 è convertito dal server; una conversione interrotta riparte da capo.";
+"dl.qualityNote" = "Vale per i nuovi download. Quando il server converte, una conversione interrotta riparte da capo.";
+"dl.formatNote" = "Usato quando il server converte un nuovo download. Quelli già salvati o in coda tengono il loro formato. Se il server non può inviare AAC si scarica in MP3.";
 "dl.limitNote" = "Sul dispositivo restano sempre liberi 300 MB. I download non vengono mai eliminati da soli.";
 "dl.cellularNote" = "Disattivato: i download usano solo il Wi-Fi.";
 
@@ -336,4 +337,4 @@
 /* compressed format */
 "settings.compressed" = "Formato compresso";
 "format.convertedAac" = "%@ convertito in AAC %d";
-"settings.compressedNote" = "Usato quando il server converte: qualità ridotta, o un file che l’app non può leggere così com’è. Se il server non può inviare AAC si usa MP3. Vale dal brano successivo o dal prossimo salto. I download restano in MP3.";
+"settings.compressedNote" = "Usato quando il server converte: qualità ridotta, o un file che l’app non può leggere così com’è. Se il server non può inviare AAC si usa MP3. Vale dal brano successivo o dal prossimo salto. I download hanno un’impostazione di formato a parte.";

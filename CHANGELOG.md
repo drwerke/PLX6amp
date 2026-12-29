@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.5 (2026-12-29, pre-release)
+
+Tried briefly on an iPhone 3GS: a real server converted three FLAC tracks to AAC 256 for download, and they played without
+a network. 14 starts and jumps gave sound within 0.5 s, without errors or interruptions.
+
+- Downloads that the server converts can be MP3 (default) or AAC, with a setting of their own in the download settings.
+  It applies to new downloads; those saved or queued keep their format. If the server refuses AAC or what arrives is not
+  a complete AAC file, the track is downloaded in MP3.
+- Downloaded AAC files are checked frame by frame and seeking in them starts at the right place, as with MP3.
+- The player shows what a downloaded conversion is ("AAC 256 from downloads"), not the format it was converted from.
+- Going back to 0.6.4 keeps every download; AAC ones still play, with slower seeking.
+
 ## 0.6.4 (2026-12-24, pre-release)
 
 Tried on an iPhone 3GS away from home: connected 1.5 s after the search began (10 to 65 s with 0.6.3 before the remote

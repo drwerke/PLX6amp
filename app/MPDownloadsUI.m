@@ -6,7 +6,9 @@
 #import "MPGoTo.h"
 #import "MPLanguage.h"
 #import "MPPlayback.h"
+#import "MPSettings.h"
 #import "MPTheme.h"
+#include "mp_fmt.h"
 
 static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad; }
 
@@ -335,18 +337,25 @@ void MPDownloadActions(NSDictionary *item, UIViewController *from, void (^removi
 
 static const int kQualities[] = { 0, 320, 256, 192, 128 };
 static const int kLimits[] = { 250, 500, 1024, 2048, 4096 };
+enum { S_QUALITY, S_FORMAT, S_LIMIT, S_CELLULAR, S_SPACE, S_COUNT };
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 4; }
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? (NSInteger)(sizeof kQualities / sizeof *kQualities) : s == 1 ? 5 : s == 2 ? 1 : 2; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return S_COUNT; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s
+{
+    return s == S_QUALITY ? (NSInteger)(sizeof kQualities / sizeof *kQualities) : s == S_LIMIT ? 5 : s == S_SPACE ? 2 : 1;
+}
 
 - (NSString *)noteFor:(NSInteger)s
 {
-    return s == 0 ? L(@"dl.qualityNote") : s == 1 ? L(@"dl.limitNote") : s == 2 ? L(@"dl.cellularNote") : nil;
+    return s == S_QUALITY ? L(@"dl.qualityNote") : s == S_LIMIT ? L(@"dl.limitNote")
+        : s == S_CELLULAR ? L(@"dl.cellularNote") : nil;
 }
 
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s
 {
-    return s == 0 ? L(@"settings.quality") : s == 1 ? L(@"dl.limit") : nil;
+    return s == S_QUALITY ? L(@"settings.quality") : s == S_LIMIT ? L(@"dl.limit") : nil;
 }
 
 - (UIView *)tableView:(UITableView *)tv viewForHeaderInSection:(NSInteger)s
@@ -360,7 +369,7 @@ static const int kLimits[] = { 250, 500, 1024, 2048, 4096 };
     return v;
 }
 
-- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return s < 2 ? 34 : 6; }
+- (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return s == S_QUALITY || s == S_LIMIT ? 34 : 6; }
 
 - (CGFloat)tableView:(UITableView *)tv heightForFooterInSection:(NSInteger)s
 {
@@ -399,15 +408,19 @@ static const int kLimits[] = { 250, 500, 1024, 2048, 4096 };
     c.detailTextLabel.text = nil;
     c.accessoryType = UITableViewCellAccessoryNone;
     BOOL on = NO;
-    if (ip.section == 0) {
+    if (ip.section == S_QUALITY) {
         int k = kQualities[ip.row];
-        c.textLabel.text = k ? [NSString stringWithFormat:@"MP3 %d", k] : L(@"quality.original");
+        c.textLabel.text = k ? [NSString stringWithFormat:@"%@ %d", d.aac ? @"AAC" : @"MP3", k] : L(@"quality.original");
         on = d.qualityKbps == k;
-    } else if (ip.section == 1) {
+    } else if (ip.section == S_FORMAT) {
+        c.textLabel.text = L(@"settings.compressed");
+        c.detailTextLabel.text = d.aac ? @"AAC" : @"MP3";
+        c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    } else if (ip.section == S_LIMIT) {
         int mb = kLimits[ip.row];
         c.textLabel.text = mb < 1024 ? [NSString stringWithFormat:@"%d MB", mb] : [NSString stringWithFormat:@"%d GB", mb / 1024];
         on = d.limitMB == (NSUInteger)mb;
-    } else if (ip.section == 2) {
+    } else if (ip.section == S_CELLULAR) {
         c.textLabel.text = L(@"dl.cellular");
         on = d.cellular;
     } else if (ip.row == 0) {
@@ -422,13 +435,30 @@ static const int kLimits[] = { 250, 500, 1024, 2048, 4096 };
 {
     [tv deselectRowAtIndexPath:ip animated:YES];
     MPDownloads *d = [MPDownloads shared];
-    if (ip.section == 0) d.qualityKbps = kQualities[ip.row];
-    else if (ip.section == 1) d.limitMB = kLimits[ip.row];
-    else if (ip.section == 2) d.cellular = !d.cellular;
+    if (ip.section == S_QUALITY) d.qualityKbps = kQualities[ip.row];
+    else if (ip.section == S_FORMAT) [self chooseFormat];
+    else if (ip.section == S_LIMIT) d.limitMB = kLimits[ip.row];
+    else if (ip.section == S_CELLULAR) d.cellular = !d.cellular;
     else if (ip.row == 1)
         [[[UIAlertView alloc] initWithTitle:L(@"dl.removeAll") message:L(@"dl.removeAllMessage") delegate:self
                           cancelButtonTitle:L(@"cancel") otherButtonTitles:L(@"dl.remove"), nil] show];
     [tv reloadData];
+}
+
+- (void)chooseFormat
+{
+    MPChoiceController *format = [MPChoiceController new];
+    format.title = L(@"settings.compressed");
+    format.labels = [NSArray arrayWithObjects:@"MP3", @"AAC", nil];
+    format.values = [NSArray arrayWithObjects:[NSNumber numberWithBool:NO], [NSNumber numberWithBool:YES], nil];
+    format.selected = [NSNumber numberWithBool:[MPDownloads shared].aac];
+    format.note = L(@"dl.formatNote");
+    format.pick = ^(id v) {
+        [MPDownloads shared].aac = [v boolValue];
+        mp_fmt_forget();            // a server that refused AAC is asked again
+        MPDiag(@"download format: %@", [v boolValue] ? @"AAC" : @"MP3");
+    };
+    [self.navigationController pushViewController:format animated:YES];
 }
 
 - (void)alertView:(UIAlertView *)a clickedButtonAtIndex:(NSInteger)i

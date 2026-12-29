@@ -7,6 +7,10 @@
  * that could be lost: a damaged record is set aside and rebuilt from the collection that lists the track, or from the
  * audio file itself. A file gets its final name only when complete. Nothing the user chose is ever removed on its own.
  *
+ * A track asked in AAC keeps the extension mp3 until a verified AAC file has its final name: the record follows the
+ * rename, and after a crash in between the file is found by name. If the server's AAC is refused, empty, not ADTS or
+ * short, the track becomes MP_DL_TO_MP3 for good.
+ *
  * All functions are thread safe. Those that change the archive write to disk: call them off the interface thread. */
 #ifndef MP_DL_H
 #define MP_DL_H
@@ -17,6 +21,10 @@
 
 #define MP_DL_ID 65                 /* server and item identifiers: 1..64 letters and digits */
 
+/* mp_dl_item.converted: what is asked to the server. Stored in the records: 0.6.4 takes MP_DL_TO_AAC for a plain
+ * conversion and downloads it as MP3 */
+enum { MP_DL_ORIGINAL = 0, MP_DL_TO_MP3 = 1, MP_DL_TO_AAC = 2 };
+
 enum { MP_DL_NONE = 0, MP_DL_QUEUED, MP_DL_ACTIVE, MP_DL_DONE, MP_DL_FAILED };
 /* why a track failed */
 enum { MP_DL_OK = 0, MP_DL_E_NET, MP_DL_E_HTTP, MP_DL_E_INCOMPLETE, MP_DL_E_SIZE, MP_DL_E_DISK, MP_DL_E_REFUSED };
@@ -26,9 +34,9 @@ enum { MP_DL_IDLE = 0, MP_DL_RUNNING, MP_DL_PAUSED, MP_DL_WAITING /* no server o
 
 typedef struct {
     char server[MP_DL_ID], key[MP_DL_ID];
-    char ext[8];                    /* flac, mp3, aac or m4a */
+    char ext[8];                    /* flac, mp3, aac or m4a. Converted: mp3 until a complete AAC file is there */
     int kbps;                       /* quality asked for, 0 = original */
-    int converted;                  /* 1 = converted by the server: no length, no resume */
+    int converted;                  /* MP_DL_*; converted by the server: no length, no resume */
     long long size;                 /* size of the original file, 0 = unknown */
     long long duration_ms;
     const void *meta;               /* opaque to this layer */
@@ -46,6 +54,7 @@ typedef struct {
     /* converted stream: the original, whose loudness tags are read and kept once the file is complete */
     char tags_url[1024];
     int tags;                       /* MP_TAGS_*, 0 = none */
+    int aac;                        /* the address gives AAC (only asked for with MP_DL_TO_AAC) */
 } mp_dl_source;
 
 typedef struct {
@@ -88,6 +97,8 @@ unsigned mp_dl_version(mp_dl *d);                      /* changes when tracks or
 void mp_dl_get(mp_dl *d, const char *server, const char *key, mp_dl_info *out);
 /* the file of a downloaded track: 1 = present */
 int mp_dl_path(mp_dl *d, const char *server, const char *key, char *path, size_t cap, char ext[8]);
+/* quality of a track converted by the server, 0 = original file or not stored */
+int mp_dl_converted_kbps(mp_dl *d, const char *server, const char *key);
 
 /* loudness kept with a downloaded track (the tags of the original), merged into what rg already has. Records written
  * without it stay valid. */
