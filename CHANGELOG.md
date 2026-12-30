@@ -1,9 +1,24 @@
 # Changelog
 
+## 0.7.0 (2026-12-30, pre-release)
+
+The demonstration variant of the new iPad layout went through its screens on an iPad 4 (iOS 6.1.3) without errors, and
+the queue, the position bar and rotation were tried there by hand. Not tried on a device yet: the full screen player, the
+whole rows of the queue, the corrected alphabet index and ratings without a network.
+
+- iPad in landscape: menu, library and a column with "Now Playing" (artwork, position bar, controls, lyrics) and the
+  queue, in place of the mini player. Portrait and iPhone are arranged as before.
+- iPad in landscape: a full screen player with large artwork and lyrics readable from a distance, opened from the column.
+  Turning the iPad to portrait closes it.
+- Ratings given without a network are saved and sent at a later connection, instead of being refused.
+- Downloaded tracks keep the rating the server has, not only the one they had when downloaded.
+- Songs: the alphabet index no longer covers "Shuffle play" and the sort buttons.
+
 ## 0.6.5 (2026-12-29, pre-release)
 
 Tried briefly on an iPhone 3GS: a real server converted three FLAC tracks to AAC 256 for download, and they played without
-a network. 14 starts and jumps gave sound within 0.5 s, without errors or interruptions.
+a network. 14 starts and jumps gave sound within 0.5 s, without errors or interruptions. Later confirmed there: a jump in
+a downloaded AAC lands at the right place.
 
 - Downloads that the server converts can be MP3 (default) or AAC, with a setting of their own in the download settings.
   It applies to new downloads; those saved or queued keep their format. If the server refuses AAC or what arrives is not

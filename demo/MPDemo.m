@@ -144,6 +144,11 @@ static UIViewController *MPDemoRoot(void) { return [UIApplication sharedApplicat
 static UINavigationController *MPDemoContent(void) { return [MPDemoRoot() valueForKey:@"_content"]; }
 static UIViewController *MPDemoTop(void) { return MPDemoContent().topViewController; }
 static BOOL MPDemoPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad; }
+// iPad in landscape: "Now Playing" and the queue are a column beside the pages
+static BOOL MPDemoColumn(void)
+{
+    return MPDemoPad() && UIInterfaceOrientationIsLandscape([UIApplication sharedApplication].statusBarOrientation);
+}
 
 static void MPDemoSend(id target, NSString *name)
 {
@@ -226,7 +231,10 @@ static UIImage *MPDemoRender(void)
 // the buffer is always portrait: turn it as the interface is turned
 static UIImage *MPDemoUpright(UIImage *img)
 {
-    CGAffineTransform t = MPDemoRoot().view.transform;
+    // under a full screen page the root view is out of the window
+    UIViewController *over = MPDemoRoot().presentedViewController;
+    CGAffineTransform t = over && over.modalPresentationStyle == UIModalPresentationFullScreen ? over.view.transform
+        : MPDemoRoot().view.transform;
     CGFloat angle = atan2(t.b, t.a);
     if (fabs(angle) < 0.01) return img;
     CGSize s = img.size, out = fabs(sin(angle)) > 0.5 ? CGSizeMake(s.height, s.width) : s;
@@ -361,6 +369,19 @@ static void MPDemoBuild(void)
         });
     });
     add(^(dispatch_block_t next) {
+        MPDemoFetch(MPDemoAlbum(ALBUM_KEY, YES), ^(NSArray *tracks) {
+            NSString *artist = [tracks count] ? [[tracks objectAtIndex:0] objectForKey:@"gk"] : nil;
+            MPDemoFetch(MPDemoAlbum(artist, NO), ^(NSArray *a) {
+                if ([a count]) [MPDemoContent() pushViewController:MPControllerFor([a objectAtIndex:0]) animated:NO];
+                MPDemoPicture(@"14-artist", 5, 40, ^BOOL { return MPDemoRows(MPDemoTop()) > 0; }, next);
+            });
+        });
+    });
+    add(^(dispatch_block_t next) {
+        MPDemoSelect(2);
+        MPDemoPicture(@"15-songs", 4, 40, ^BOOL { return MPDemoRows(MPDemoTop()) > 0; }, next);
+    });
+    add(^(dispatch_block_t next) {
         [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
         MPDemoWait(@"playback", 3, 40, ^BOOL { return p.playing && ![p buffering] && [p positionMs] > 0; }, ^{
             [p seekTo:[[[p currentTrack] objectForKey:@"dur"] longLongValue] * 38 / 100];
@@ -368,10 +389,23 @@ static void MPDemoBuild(void)
         });
     });
     add(^(dispatch_block_t next) {
-        UIViewController *np = [(UINavigationController *)MPDemoRoot().presentedViewController topViewController];
+        BOOL column = MPDemoColumn();
+        UIViewController *np = column ? [MPDemoRoot() valueForKey:@"_panel"]
+            : [(UINavigationController *)MPDemoRoot().presentedViewController topViewController];
         MPDemoSend(np, @"toggleLyrics");
         MPDemoPicture(@"05-lyrics", 4, 30, ^BOOL { return [np valueForKey:@"_lyrics"] != nil; }, ^{
             MPDemoSend(np, @"toggleLyrics");
+            if (column) {                               // the queue is already in the picture of "Now Playing"
+                MPDemoSend(np, @"expand");
+                MPDemoWait(@"full screen", 3, 30, ^BOOL { return MPDemoRoot().presentedViewController != nil; }, ^{
+                    UIViewController *full = MPDemoRoot().presentedViewController;
+                    MPDemoPicture(@"16-full-screen", 4, 30, ^BOOL { return [full valueForKey:@"_lyrics"] != nil; }, ^{
+                        [MPDemoRoot() dismissViewControllerAnimated:NO completion:nil];
+                        next();
+                    });
+                });
+                return;
+            }
             MPDemoSend(np, @"queue");
             MPDemoPicture(@"06-queue", 3, 30, nil, ^{
                 [MPDemoRoot() dismissViewControllerAnimated:NO completion:nil];

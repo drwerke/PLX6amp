@@ -228,7 +228,6 @@
 "gain.untagged" = "Tracks without data";
 "gain.note" = "Uses the ReplayGain data of your files. Automatic applies album gain when an album plays in order, track gain otherwise. Peaks are never clipped.";
 "goto.offline" = "Not available offline";
-"rating.offline" = "No connection: the rating was not changed";
 
 "menu.genres" = "Genres";
 "menu.decades" = "Decades";
@@ -271,6 +270,7 @@
 "ax.lyrics" = "Lyrics";
 "ax.cover" = "Artwork";
 "ax.cover.hint" = "Swipe with three fingers to change track";
+"ax.fullscreen" = "Full screen";
 
 /* history and statistics */
 "menu.history" = "History";

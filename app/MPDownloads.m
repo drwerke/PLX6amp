@@ -104,6 +104,21 @@ static void MPCollectDone(void *ctx, const mp_dl_item *it, const mp_dl_info *inf
     if (info->state == MP_DL_DONE) [(__bridge NSMutableSet *)ctx addObject:[NSString stringWithFormat:@"%s/%s", it->server, it->key]];
 }
 
+// the record of a track with another rating, NULL if it has it already
+static void *MPRatedMeta(void *ctx, const void *meta, size_t len, size_t *newLen)
+{
+    float rating = *(const float *)ctx;
+    NSDictionary *d = MPUnpack([NSData dataWithBytes:meta length:len]);
+    if (!d || [[d objectForKey:@"rate"] floatValue] == rating) return NULL;
+    NSMutableDictionary *m = [d mutableCopy];
+    if (rating > 0) [m setObject:[NSNumber numberWithFloat:rating] forKey:@"rate"];
+    else [m removeObjectForKey:@"rate"];
+    NSData *out = MPPack(m);
+    void *p = [out length] ? malloc([out length]) : NULL;
+    if (p) { memcpy(p, [out bytes], [out length]); *newLen = [out length]; }
+    return p;
+}
+
 #pragma mark -
 
 @interface MPDownloads ()
@@ -563,6 +578,30 @@ static void MPDownloadReach(SCNetworkReachabilityRef r, SCNetworkReachabilityFla
         case MP_DL_FAILED: return @"!";
     }
     return nil;
+}
+
+#pragma mark - ratings
+
+- (NSNumber *)storedRating:(NSString *)key server:(NSString *)sid
+{
+    NSMutableArray *found = [NSMutableArray array];
+    if (!_dl || !key || !sid ||
+        !mp_dl_meta(_dl, [sid UTF8String], [key UTF8String], MPCollectTrack, (__bridge void *)found)) return nil;
+    NSDictionary *d = MPUnpack([[found lastObject] meta]);
+    return d ? [NSNumber numberWithFloat:[[d objectForKey:@"rate"] floatValue]] : nil;
+}
+
+- (void)storeRating:(float)rating track:(NSString *)key server:(NSString *)sid
+{
+    if (!_dl || !key || !sid) return;
+    dispatch_async(_work, ^{
+        @autoreleasepool {
+            float value = rating;
+            int r = mp_dl_edit_meta(_dl, [sid UTF8String], [key UTF8String], MPRatedMeta, &value);
+            if (r < 0) MPDiag(@"downloads: a rating cannot be saved");
+            if (r > 0) @synchronized (_parsedLock) { [_parsed removeObjectForKey:[NSString stringWithFormat:@"%@/%@", sid, key]]; }
+        }
+    });
 }
 
 #pragma mark - the archive as lists

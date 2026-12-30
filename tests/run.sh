@@ -33,6 +33,9 @@ gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-r
 gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/stats_test" \
     tests/t_stats.c src/mp_stats.c
 "$OUT/stats_test"
+gcc -std=gnu99 -g -O1 -Wall -Wextra -fsanitize=address,undefined -fno-sanitize-recover=undefined -Isrc -o "$OUT/rateq_test" \
+    tests/t_rateq.c src/mp_rateq.c
+"$OUT/rateq_test" "$OUT/ratings.txt"
 python3 -B tests/demo.py
 gcc -std=gnu99 -g -O1 -Wall -Wextra -Wno-unused-parameter -fsanitize=address,undefined -fno-sanitize-recover=undefined \
     -Isrc -isystem third_party/dr_flac -isystem "$HOSSL/include" -o "$OUT/mem_test" \

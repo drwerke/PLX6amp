@@ -43,6 +43,11 @@ extern NSString *const MPDownloadsChanged;      // at most about once a second
 - (BOOL)networkReachable;
 - (BOOL)onCellular;
 
+// the rating kept with a downloaded track: nil = not downloaded
+- (NSNumber *)storedRating:(NSString *)key server:(NSString *)sid;
+// written in the background to the record of the track, if there is one and the value differs
+- (void)storeRating:(float)rating track:(NSString *)key server:(NSString *)sid;
+
 // playback (any thread)
 - (BOOL)hasTrack:(NSDictionary *)track;
 - (int)convertedKbps:(NSDictionary *)track;     // quality of a downloaded conversion, 0 = original

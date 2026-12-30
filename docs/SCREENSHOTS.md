@@ -14,7 +14,9 @@ container, no Keychain calls at all, no requests to anything but the address giv
     tools/demo_device.sh install root@DEVICE_ADDRESS
 
 Turn on Do Not Disturb and open "PLX6amp Demo". Keep it in front with the screen unlocked until the message (a few
-minutes; the audio is muted). Lay an iPad flat on a table: it takes every picture in landscape and then in portrait. Then:
+minutes; the audio is muted). Lay an iPad flat on a table: it takes every picture in landscape and then in portrait. In
+landscape "Now Playing" and the queue are the column on the right, so there is no separate picture of the queue,
+and the full screen player is photographed with them. Then:
 
     tools/demo_device.sh fetch root@DEVICE_ADDRESS          # into build/demo/shots-DATE, with tour.log
     python3 -I tools/make_screenshots.py build/demo/shots-DATE [OTHER_FOLDER]   # into docs/screenshots (needs Pillow)

@@ -139,6 +139,11 @@ static void MPDrawIcon(CGContextRef c, NSString *n)
             CGContextAddArc(c, 46, 50, 22 + 20 * i, (CGFloat)-M_PI / 4, (CGFloat)M_PI / 4, 0);
             CGContextStrokePath(c);
         }
+    } else if ([n isEqualToString:@"expand"]) {         // full screen: two corners pulled apart
+        CGContextSetLineWidth(c, 9);
+        const CGFloat a[] = { 58, 16, 84, 16, 84, 42 }, b[] = { 16, 58, 16, 84, 42, 84 };
+        const CGFloat d[] = { 82, 18, 58, 42 }, e[] = { 18, 82, 42, 58 };
+        MPLineTo(c, a, 3); MPLineTo(c, b, 3); MPLineTo(c, d, 2); MPLineTo(c, e, 2);
     } else if ([n isEqualToString:@"down"]) {
         CGContextSetLineWidth(c, 12);
         const CGFloat a[] = { 18, 36, 50, 68, 82, 36 }; MPLineTo(c, a, 3);

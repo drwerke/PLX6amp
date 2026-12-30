@@ -1,4 +1,4 @@
-# PLX6amp 0.6.5
+# PLX6amp 0.7.0
 
 **Unofficial, music-only client compatible with Plex Media Server, for iOS 6.**
 Not affiliated with, endorsed or sponsored by Plex. Plex and Plexamp are trademarks of their respective owners.
@@ -9,7 +9,9 @@ Italian summary with the on-device test plan: [README.it.md](README.it.md).
 
 ## Screenshots
 
-Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are made](docs/SCREENSHOTS.md)).
+Taken on an iPhone 3GS and an iPad 4. Artists, albums and artwork are invented ([how they are made](docs/SCREENSHOTS.md)).
+
+![Home and an album page on an iPad, with Now Playing and the queue on the right, in Italian](docs/screenshots/ipad.png)
 
 ![Home, Now Playing, timed lyrics and the queue on an iPhone](docs/screenshots/iphone-playing.png)
 
@@ -19,7 +21,7 @@ Taken on an iPhone 3GS. Artists, albums and artwork are invented ([how they are 
 
 ## Status
 
-**0.6.5 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
+**0.7.0 is a pre-release.** It is developed on an iPhone 3GS with iOS 6.1.6; several features
 have never been run on a device. "Host tests" means the C code passes `make test` against a local fake server.
 
 Tried on the 3GS with 0.4.0 (OpenSSL 3.5.10):
@@ -44,9 +46,14 @@ statistics and the other new screens have been seen on the 3GS with the demonstr
 
 0.6.0 to 0.6.5 have been used for short sessions on the 3GS: the radio works on a real library, the prepared start of the
 next track was used, a real server converted to MP3 and AAC at 320 and 192 kbps, no errors or crashes. RAM 15-17 MB. Consecutive FLAC tracks play without a gap, converted AAC tracks with a very short one.
-Three tracks downloaded in AAC 256 (0.6.5) played without a network, with sound within 0.5 s at every start or jump.
+Three tracks downloaded in AAC 256 (0.6.5) played without a network, with sound within 0.5 s at every start or jump,
+and a jump lands at the right place.
 
-**Not confirmed on a device yet:** closing the app during an AAC download, crossfade and volume levelling with downloaded AAC, MP3 downloads made by earlier versions (0.6.5), going back to the local network during playback (0.6.4), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
+The demonstration variant of the iPad layout of 0.7.0 went through its screens on an iPad 4 (iOS 6.1.3) without errors,
+and the queue, the position bar and rotation were tried there by hand.
+
+**Not confirmed on a device yet:** the full screen player, the whole rows of the queue in the iPad column, the
+corrected alphabet index and ratings without a network (0.7.0), closing the app during an AAC download, crossfade and volume levelling with downloaded AAC, MP3 downloads made by earlier versions (0.6.5), going back to the local network during playback (0.6.4), the slow server notice and the prepared start with a server that really is slow (0.6.1), long listening with the radio, the new artist page (0.6.0), the NEON equaliser on
 armv7s, the audio output picker (0.5.1), lyrics from a real server (how it answers is
 partly an assumption), statistics on a real library, artwork swipe, download search, the message shown when play is pressed while
 the server is still being searched, playlist editing, the alphabet index, Genres and Decades, volume
@@ -73,6 +80,9 @@ on a mobile network since 0.4.0.
   default, 2-12 s), never between consecutive tracks of an album heard in order.
 - Volume levelling from the ReplayGain data of the files (off, per track, per album, automatic; preamp and level for
   untagged tracks). As long as no track with data has ever been met, nothing is turned down.
+- iPad in landscape: menu, library and a column with "Now Playing" and the queue; from it, a full screen player with
+  large artwork and lyrics. In portrait, the menu and the library with a mini player.
+- Ratings given without a network are kept and sent at a later connection.
 - Favorites (the server's star rating), sleep timer with a fade (15-60 minutes or end of the track), "Go to album /
   artist"; without the server, "Go to album" opens the downloaded album.
 - Lyrics from the server's own files, timed or plain; no external services. Swipe the artwork for previous / next.
@@ -171,7 +181,7 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 
 ## Known limits
 
-- No lyrics or radio; smart playlists are read-only.
+- Smart playlists are read-only.
 - Equaliser: fixed point in the audio callback, about 2.2% CPU with ten bands, measured on the 3GS (see Diagnostics).
 - Crossfade: the end of a track is mixed in the buffer once the start of the next one has been decoded. It needs at
   least 4 s still to play at that moment and, for very short tracks, lasts at most half of the track; otherwise the tracks
@@ -199,8 +209,8 @@ The diagnostics screen (always in English) contains no tokens, addresses, server
 - Statistics cover the last 10,000 plays on devices with 256 MB of memory, 50,000 on the others. Listening time is an
   estimate (plays times length). Plays made offline may be missing from the server's history.
 - Download search finds a song by its album artist only if the album was downloaded.
-- Ratings need the server: without it the change is refused, not queued. A downloaded track shows offline the rating it
-  had when downloaded.
+- A rating given without the server is sent at the next connection, at the return to the app or with the next rating. Only
+  the last one of a track is kept (at most 500), and it wins over a change made on the server meanwhile.
 - "Go to artist" needs the server; "Go to album" without it only works if the whole album was downloaded.
 - Volume levelling: converted streams of FLAC files read the tags with one or two small requests for the start of the
   original (at most 64 KiB each); at the very start of a playback the volume may move shortly after the first second.

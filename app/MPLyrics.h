@@ -19,6 +19,7 @@
 @interface MPLyricsView : UIView
 @property (nonatomic, copy) void (^seek)(long long ms);   // a timed line was tapped
 @property (nonatomic, copy) void (^close)(void);          // tap on lyrics without times, or on the message
+@property (nonatomic) BOOL large;                         // full screen: read from a distance. Set before showing
 - (void)show:(MPLyrics *)lyrics message:(NSString *)message;
 - (void)position:(long long)ms;                           // highlights and scrolls only when the line changes
 @end

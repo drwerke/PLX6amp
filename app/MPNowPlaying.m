@@ -16,12 +16,18 @@
 
 #pragma mark - queue
 
+#define QUEUE_ROW 53
+
 @interface MPQueueController : UITableViewController
+// in the iPad column: the current track is kept on top, and nothing is redrawn while the app is not in front
+@property (nonatomic) BOOL follow;
 @end
 
 @implementation MPQueueController {
     NSMutableArray *_items;
     BOOL _moving;
+    int _followed;                  // item already brought on top
+    CGFloat _height;
 }
 
 - (void)viewDidLoad
@@ -29,12 +35,15 @@
     [super viewDidLoad];
     self.title = L(@"queue.title");
     MPStyleTable(self.tableView);
-    self.tableView.rowHeight = 53;
+    self.tableView.rowHeight = QUEUE_ROW;
     self.navigationItem.rightBarButtonItem = self.editButtonItem;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     [nc addObserver:self selector:@selector(reload) name:MPQueueChanged object:nil];
     [nc addObserver:self selector:@selector(reload) name:MPPlaybackChanged object:nil];
+    _followed = -1;
+    if (_follow) [nc addObserver:self selector:@selector(reload) name:UIApplicationDidBecomeActiveNotification object:nil];
     [self reload];
+    if (_follow) return;            // done by followCurrent, once the table has a size
     NSUInteger at = [_items indexOfObject:[NSNumber numberWithInt:[MPPlayback shared].currentItem]];
     if (at != NSNotFound)
         [self.tableView scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:at inSection:0]
@@ -46,9 +55,42 @@
 - (void)reload
 {
     if (_moving) return;
+    // the column: nothing to redraw while the app is not in front, or under the full screen player
+    if (_follow && _items && ([UIApplication sharedApplication].applicationState != UIApplicationStateActive
+                              || !self.view.window)) return;
     _items = [[[MPPlayback shared] queueItems] mutableCopy];
     [self radioHeader];
     [self.tableView reloadData];
+    [self followCurrent];
+}
+
+// only when the track changes, and never under the finger or while the queue is being edited
+- (void)followCurrent
+{
+    UITableView *tv = self.tableView;
+    int current = [MPPlayback shared].currentItem;
+    if (!_follow || current == _followed || tv.editing || tv.dragging || tv.decelerating || tv.bounds.size.height < 1) return;
+    NSUInteger at = [_items indexOfObject:[NSNumber numberWithInt:current]];
+    if (at == NSNotFound) return;
+    [tv scrollToRowAtIndexPath:[NSIndexPath indexPathForRow:at inSection:0] atScrollPosition:UITableViewScrollPositionTop
+                      animated:NO];
+    _followed = current;
+}
+
+- (void)viewDidLayoutSubviews
+{
+    [super viewDidLayoutSubviews];
+    if (_height != self.tableView.bounds.size.height) { _height = self.tableView.bounds.size.height; _followed = -1; }
+    [self followCurrent];
+}
+
+// back on screen (the iPad turned to landscape again, or the full screen player closed)
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    if (!_follow) return;
+    _followed = -1;
+    [self reload];
 }
 
 // while the radio adds to the queue: a line saying so, with the button that stops it
@@ -135,6 +177,8 @@
 #pragma mark - now playing
 
 @interface MPNowPlayingController () <UIActionSheetDelegate>
+// the whole screen of the iPad in landscape, opened from the column: large artwork, controls and lyrics
+@property (nonatomic) BOOL full;
 @end
 
 @implementation MPNowPlayingController {
@@ -143,7 +187,7 @@
     MPLyricsView *_lyricsView;      // shown in place of the artwork
     MPLyrics *_lyrics;
     NSString *_lyricsKey;           // track whose lyrics were asked for
-    BOOL _lyricsOn, _lyricsPending, _visible;
+    BOOL _lyricsPending, _visible;
     NSTimer *_lyricsTimer;
     UIBarButtonItem *_queueItem, *_lyricsItem;
     UILabel *_title, *_artist, *_elapsed, *_total, *_info;
@@ -157,6 +201,15 @@
     NSDictionary *_sheetTrack;
     MPOutputButton *_output;
     BOOL _external;                 // the sound goes to AirPlay, Bluetooth...: amber button
+    UIActionSheet *_sheet;
+    // only in the iPad column
+    UINavigationController *_queueNav;
+    UIButton *_lyricsButton, *_expand;
+    // full screen only
+    UIButton *_close;
+    BOOL _split;                    // there are lyrics: artwork on the left, everything else on the right
+    UIImageView *_emptyIcon;
+    UILabel *_emptyTitle, *_emptyHint;
 }
 
 - (id)init
@@ -198,10 +251,12 @@
 {
     [super viewDidLoad];
     self.view.backgroundColor = MPBackColor();
-    self.navigationItem.leftBarButtonItem = MPIconItem(@"down", self, @selector(close));
-    _queueItem = MPIconItem(@"queue", self, @selector(queue));
-    _lyricsItem = MPIconItem(@"lyrics", self, @selector(toggleLyrics));
-    self.navigationItem.rightBarButtonItem = _queueItem;
+    if (!_panel && !_full) {
+        self.navigationItem.leftBarButtonItem = MPIconItem(@"down", self, @selector(close));
+        _queueItem = MPIconItem(@"queue", self, @selector(queue));
+        _lyricsItem = MPIconItem(@"lyrics", self, @selector(toggleLyrics));
+        self.navigationItem.rightBarButtonItem = _queueItem;
+    }
     _stage = [[MPSwipeCover alloc] initWithFrame:CGRectZero];
     _stage.accessibilityLabel = L(@"ax.cover");
     _stage.accessibilityHint = L(@"ax.cover.hint");
@@ -263,21 +318,120 @@
     _output.showsRouteButton = YES;
     [self outputColor:MPSubColor()];
     [self.view addSubview:_output];
+    if (_panel) [self buildPanel];
+    if (_full) [self buildFull];
+}
+
+// what the column has instead of a navigation bar: a lyrics button, the queue below, and a quiet empty state
+- (void)buildPanel
+{
+    _lyricsButton = [self control:@"ax.lyrics" action:@selector(toggleLyrics)];
+    [_lyricsButton setImage:MPIcon(@"lyrics", 22, MPSubColor()) forState:UIControlStateNormal];
+    _lyricsButton.hidden = YES;
+    _expand = [self control:@"ax.fullscreen" action:@selector(expand)];
+    [_expand setImage:MPIcon(@"expand", 18, MPSubColor()) forState:UIControlStateNormal];
+    MPQueueController *queue = [MPQueueController new];
+    queue.follow = YES;
+    _queueNav = [[UINavigationController alloc] initWithRootViewController:queue];
+    [self addChildViewController:_queueNav];
+    [self.view addSubview:_queueNav.view];
+    [_queueNav didMoveToParentViewController:self];
+    [self buildEmpty];
+}
+
+- (void)buildEmpty
+{
+    _emptyIcon = [[UIImageView alloc] initWithImage:MPIcon(@"disc", 90, [UIColor colorWithWhite:0.28 alpha:1])];
+    _emptyTitle = MPLabel(CGRectZero, 15, YES, MPSubColor());
+    _emptyTitle.text = L(@"now.nothing");
+    _emptyHint = MPLabel(CGRectZero, 13, NO, MPSubColor());
+    _emptyHint.text = L(@"now.hint");
+    _emptyHint.numberOfLines = 2;
+    _emptyTitle.textAlignment = _emptyHint.textAlignment = NSTextAlignmentCenter;
+    for (UIView *v in [NSArray arrayWithObjects:_emptyIcon, _emptyTitle, _emptyHint, nil]) [self.view addSubview:v];
+}
+
+- (void)buildFull
+{
+    _close = [self control:@"ax.down" action:@selector(close)];
+    [_close setImage:MPIcon(@"down", 24, MPSubColor()) forState:UIControlStateNormal];
+    _lyricsView.large = YES;
+    _lyricsView.close = nil;
+    _stage.tap = nil;
+    _title.font = [UIFont boldSystemFontOfSize:28];
+    _artist.font = [UIFont systemFontOfSize:18];
+    _elapsed.font = _total.font = _info.font = [UIFont systemFontOfSize:13];
+    [self buildEmpty];
+}
+
+- (void)layoutEmpty
+{
+    CGFloat w = self.view.bounds.size.width, y = floor(self.view.bounds.size.height / 2) - 90;
+    _emptyIcon.center = CGPointMake(floor(w / 2), y + 45);
+    _emptyTitle.frame = CGRectMake(20, y + 108, w - 40, 20);
+    _emptyHint.frame = CGRectMake(20, y + 132, w - 40, 36);
+}
+
+// title and controls form one column: beside the artwork with the lyrics in between, or centred under it
+- (void)layoutFull
+{
+    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+    CGFloat side, cx, cw, ty, y;
+    if (_split) {
+        side = MIN(floor(h * 0.66f), floor(w * 0.47f));
+        _stage.frame = CGRectMake(32, floor((h - side) / 2), side, side);
+        cx = side + 64;
+        cw = w - cx - 24;
+        ty = 24;
+        y = h - 180;
+    } else {
+        cw = MIN(w - 48, 560);
+        cx = floor((w - cw) / 2);
+        side = MIN(floor(h * 0.6f), cw);
+        CGFloat top = MAX(8, floor((h - side - 220) / 2));
+        _stage.frame = CGRectMake(0, top, w, side);
+        ty = top + side + 14;
+        y = ty + 70;
+    }
+    [_stage layoutIfNeeded];
+    _close.frame = CGRectMake(8, 8, 44, 44);
+    _title.frame = CGRectMake(cx + 50, ty, cw - 100, 36);
+    _artist.frame = CGRectMake(cx + 50, ty + 38, cw - 100, 24);
+    _heart.frame = CGRectMake(cx, ty + 8, 44, 44);
+    _more.frame = CGRectMake(cx + cw - 44, ty + 8, 44, 44);
+    _lyricsView.frame = CGRectMake(cx, ty + 76, cw, MAX(0, y - ty - 86));
+    _elapsed.frame = CGRectMake(cx, y, 56, 30);
+    _total.frame = CGRectMake(cx + cw - 56, y, 56, 30);
+    _slider.frame = CGRectMake(cx + 62, y, cw - 124, 30);
+    CGFloat mid = cx + floor(cw / 2), cy = y + 76;
+    _play.frame = CGRectMake(mid - 31, cy - 31, 62, 62);
+    _prev.frame = CGRectMake(mid - 115, cy - 25, 50, 50);
+    _next.frame = CGRectMake(mid + 65, cy - 25, 50, 50);
+    _shuffle.frame = CGRectMake(cx + 8, cy - 22, 44, 44);
+    _repeat.frame = CGRectMake(cx + cw - 52, cy - 22, 44, 44);
+    _info.frame = CGRectMake(cx + 54, cy + 42, cw - 108, 18);
+    _output.frame = CGRectMake(cx + cw - 52, MIN(h - 32, cy + 35), 44, 32);
+    [self layoutEmpty];
 }
 
 - (void)viewWillLayoutSubviews
 {
     [super viewWillLayoutSubviews];
+    if (_full) {
+        [self layoutFull];
+        [self refresh];
+        return;
+    }
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
-    // the artwork takes the space left under the controls
-    CGFloat side = MIN(w - 24, h - 168);
+    // the artwork takes the space left under the controls; in the column it leaves room for the queue
+    CGFloat side = _panel ? MIN(w - 40, floor(h * 0.33f)) : MIN(w - 24, h - 168);
     if (side < 80) side = 80;
-    CGFloat spare = MAX(0, h - 168 - side);
-    _stage.frame = CGRectMake(0, floor(8 + spare / 4), w, side);
+    CGFloat spare = _panel ? 0 : MAX(0, h - 168 - side);
+    _stage.frame = CGRectMake(0, _panel ? 12 : floor(8 + spare / 4), w, side);
     [_stage layoutIfNeeded];
     CGFloat textWidth = MIN(w - 24, 560);
     _lyricsView.frame = CGRectMake(floor((w - textWidth) / 2), _stage.frame.origin.y, textWidth, side);
-    CGFloat y = CGRectGetMaxY(_stage.frame) + floor(spare / 4) + 6;
+    CGFloat y = CGRectGetMaxY(_stage.frame) + floor(spare / 4) + (_panel ? 10 : 6);
     _title.frame = CGRectMake(50, y, w - 100, 22);
     _artist.frame = CGRectMake(50, y + 22, w - 100, 17);
     _heart.frame = CGRectMake(floor((w - MIN(w, 480)) / 2) + 4, y - 2, 44, 44);
@@ -295,27 +449,54 @@
     // the output button sits at the end of the info line, under "repeat"; nothing moves when iOS hides it
     _info.frame = CGRectMake(mx + 54, MIN(h - 17, cy + 36), mw - 108, 15);
     _output.frame = CGRectMake(mx + mw - 52, MIN(h - 32, _info.frame.origin.y - 8), 44, 32);
+    if (_panel) {
+        _lyricsButton.frame = CGRectMake(mx + 8, _info.frame.origin.y - 8, 44, 32);
+        // a whole number of rows under the 44 points of the bar: the row on top is never cut, not even at the end
+        CGFloat rows = MAX(0, floor((h - cy - 60 - 44) / QUEUE_ROW)), queue = 44 + rows * QUEUE_ROW;
+        _queueNav.view.frame = CGRectMake(0, h - queue, w, queue);
+        _expand.frame = CGRectMake(w - 36, 4, 34, 34);
+        [self layoutEmpty];
+    }
     [self refresh];
 }
 
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:animated];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPPlaybackChanged object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPQueueChanged object:nil];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refresh) name:MPRatingChanged object:nil];
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc removeObserver:self];
+    [nc addObserver:self selector:@selector(refresh) name:MPPlaybackChanged object:nil];
+    [nc addObserver:self selector:@selector(refresh) name:MPQueueChanged object:nil];
+    [nc addObserver:self selector:@selector(refresh) name:MPRatingChanged object:nil];
+    // the column and the full screen stay for a long time: they stop with the screen off or the app in the background
+    BOOL stays = _panel || _full;
+    if (stays) {
+        [nc addObserver:self selector:@selector(stopRefreshing) name:UIApplicationWillResignActiveNotification object:nil];
+        [nc addObserver:self selector:@selector(startRefreshing) name:UIApplicationDidBecomeActiveNotification object:nil];
+    }
     _ratedKey = nil;
     _lyricsKey = nil;
-    _visible = YES;
-    _timer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
-    [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
-    [self refresh];
+    if (!stays || [UIApplication sharedApplication].applicationState != UIApplicationStateBackground) [self startRefreshing];
 }
 
 - (void)viewWillDisappear:(BOOL)animated
 {
     [super viewWillDisappear:animated];
     [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [self stopRefreshing];
+}
+
+- (void)startRefreshing
+{
+    _visible = YES;
+    [_timer invalidate];
+    _timer = [NSTimer timerWithTimeInterval:0.5 target:self selector:@selector(refresh) userInfo:nil repeats:YES];
+    [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
+    [self refresh];
+}
+
+- (void)stopRefreshing
+{
     [_timer invalidate];
     _timer = nil;
     _visible = NO;
@@ -324,6 +505,7 @@
 
 - (void)refresh
 {
+    if ((_panel || _full) && !_visible) return;
     MPPlayback *p = [MPPlayback shared];
     NSDictionary *t = [p currentTrack];
     long long dur = [[t objectForKey:@"dur"] longLongValue], pos = [p positionMs];
@@ -382,6 +564,17 @@
         }];
     }
     [self refreshLyrics:t];
+    if (_panel || _full) [self showEmpty:!t];
+}
+
+// nothing playing: the column and the full screen show only a disc and two lines
+- (void)showEmpty:(BOOL)empty
+{
+    _emptyIcon.hidden = _emptyTitle.hidden = _emptyHint.hidden = !empty;
+    for (UIView *v in [NSArray arrayWithObjects:_title, _artist, _elapsed, _total, _info, _slider, _shuffle, _prev, _play,
+                       _next, _repeat, _output, _queueNav.view, _expand, nil])     // the last two are nil in full screen
+        v.hidden = empty;
+    if (empty) _stage.hidden = _lyricsView.hidden = _lyricsButton.hidden = YES;
 }
 
 #pragma mark - lyrics
@@ -413,14 +606,23 @@
 
 - (void)showLyrics
 {
-    _stage.hidden = _lyricsOn;
-    _lyricsView.hidden = !_lyricsOn;
-    if (_lyricsOn)
+    // full screen: the lyrics have a column of their own; while they are being asked the arrangement stays as it is
+    if (_full && _lyricsKey && !_lyricsPending && _split != (_lyrics != nil)) {
+        _split = _lyrics != nil;
+        [self.view setNeedsLayout];
+    }
+    BOOL words = _full ? _split : _lyricsOn;
+    _stage.hidden = !_full && _lyricsOn;
+    _lyricsView.hidden = !words;
+    if (words)
         [_lyricsView show:_lyrics message:_lyrics ? nil : _lyricsPending ? L(@"lyrics.loading") : L(@"lyrics.none")];
     else [_lyricsView show:nil message:nil];
     // the button is there when there is something to show, or to go back to the artwork
     BOOL button = _lyrics || _lyricsOn;
-    if (button != ([self.navigationItem.rightBarButtonItems count] > 1))
+    if (_panel) {
+        _lyricsButton.hidden = !button;
+        [_lyricsButton setImage:MPIcon(@"lyrics", 22, _lyricsOn ? MPAccentColor() : MPSubColor()) forState:UIControlStateNormal];
+    } else if (!_full && button != ([self.navigationItem.rightBarButtonItems count] > 1))
         self.navigationItem.rightBarButtonItems = [NSArray arrayWithObjects:_queueItem, button ? _lyricsItem : nil, nil];
     [self followLyrics];
 }
@@ -428,7 +630,7 @@
 // a faster timer only while timed lines are on screen
 - (void)followLyrics
 {
-    BOOL want = _visible && _lyricsOn && _lyrics && _lyrics.lines->timed;
+    BOOL want = _visible && (_full ? _split : _lyricsOn) && _lyrics && _lyrics.lines->timed;
     if (want && !_lyricsTimer) {
         _lyricsTimer = [NSTimer timerWithTimeInterval:0.2 target:self selector:@selector(lyricsTick) userInfo:nil repeats:YES];
         [[NSRunLoop mainRunLoop] addTimer:_lyricsTimer forMode:NSRunLoopCommonModes];
@@ -465,8 +667,23 @@
 }
 - (void)heart
 {
-    [MPRating heart:[[MPPlayback shared] currentTrack] from:self.navigationController.view];
+    [MPRating heart:[[MPPlayback shared] currentTrack] from:[self hostView]];
     [self refresh];
+}
+
+// where menus are shown: the column and the full screen have no navigation controller of their own
+- (UIView *)hostView
+{
+    if (_full) return self.view;            // the root view is not on screen under it
+    return self.navigationController.view ?: self.view.window.rootViewController.view;
+}
+
+- (BOOL)busy { return _sheet.visible; }
+
+- (void)dealloc
+{
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    _sheet.delegate = nil;
 }
 
 // the menu keeps the track it was opened for, even if the next one starts meanwhile
@@ -481,13 +698,15 @@
                           MPRadioActive() ? L(@"radio.stop") : L(@"radio.start"), nil];
     s.cancelButtonIndex = [s addButtonWithTitle:L(@"cancel")];
     s.actionSheetStyle = UIActionSheetStyleBlackTranslucent;
-    [s showInView:self.navigationController.view];
+    _sheet = s;
+    [s showInView:[self hostView]];
 }
 
 - (void)actionSheet:(UIActionSheet *)s clickedButtonAtIndex:(NSInteger)i
 {
     NSDictionary *t = _sheetTrack;
     _sheetTrack = nil;
+    _sheet = nil;
     if (i < 0 || i == s.cancelButtonIndex || !t) return;
     if (i < 2) { MPGoTo(t, i == 1); return; }
     if (i == 4) { [MPPlaylists addItem:t]; return; }
@@ -507,14 +726,48 @@
         [MPPlaylists addTracks:queue];
         return;
     }
-    UIView *v = self.navigationController.view;
+    UIView *v = [self hostView];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC * 2 / 5), dispatch_get_main_queue(), ^{
         if (i == 2) [MPRating choose:t from:v];
         else [[MPSleep shared] chooseFrom:v];
     });
 }
 
-- (void)close { [self.navigationController dismissViewControllerAnimated:YES completion:nil]; }
+- (void)close
+{
+    if (_sheet.visible) [_sheet dismissWithClickedButtonIndex:_sheet.cancelButtonIndex animated:NO];
+    [(self.navigationController ?: self) dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)expand
+{
+    UIViewController *root = self.view.window.rootViewController;
+    if (!root || root.presentedViewController) return;
+    MPNowPlayingController *full = [MPNowPlayingController new];
+    full.full = YES;
+    full.modalPresentationStyle = UIModalPresentationFullScreen;
+    full.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    [root presentViewController:full animated:YES completion:nil];
+}
+
+// turned to portrait: back to the normal arrangement. With a page over it, it stays until that is closed.
+- (void)leaveIfPortrait
+{
+    if (_full && UIInterfaceOrientationIsPortrait(self.interfaceOrientation) && !self.presentedViewController
+        && ![self isBeingDismissed]) [self close];
+}
+
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)from
+{
+    [super didRotateFromInterfaceOrientation:from];
+    [self leaveIfPortrait];
+}
+
+- (void)viewDidAppear:(BOOL)animated
+{
+    [super viewDidAppear:animated];
+    [self leaveIfPortrait];
+}
 - (void)queue { [self.navigationController pushViewController:[MPQueueController new] animated:YES]; }
 - (void)toggle { [[MPPlayback shared] toggle]; [self refresh]; }
 - (void)prev { [[MPPlayback shared] previous]; [self refresh]; }

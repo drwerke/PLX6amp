@@ -794,6 +794,57 @@ static void levelling(const char *plain, const char *tagged)
     mp_player_free(p);
 }
 
+static void copy_meta(void *ctx, const mp_dl_item *it, const mp_dl_info *n, int single)
+{
+    snprintf(ctx, 64, "%.*s", (int)it->meta_len, (const char *)it->meta);
+}
+
+static void *new_meta(void *ctx, const void *meta, size_t len, size_t *new_len)
+{
+    if (strlen(ctx) == len && !memcmp(ctx, meta, len)) return NULL;
+    *new_len = strlen(ctx);
+    return strdup(ctx);
+}
+
+static int meta_is(mp_dl *d, const char *key, const char *want)
+{
+    char got[64] = "";
+    return mp_dl_meta(d, "srv1", key, copy_meta, got) && !strcmp(got, want);
+}
+
+/* what the app keeps in a record and changes later, such as the rating */
+static void edited(void)
+{
+    mp_dl *d;
+    mp_dl_item a = item("1", "/file/a", "flac", 0, BODY_N, 1000);
+    char got[64] = "", rec[1200], tmp[1200];
+    struct stat before, after;
+    fresh("edited");
+    d = open_dl(1);
+    mp_dl_add(d, &a);
+    check("downloaded", wait_state(d, "1", MP_DL_DONE, 8000));
+    check("metadata replaced", mp_dl_edit_meta(d, "srv1", "1", new_meta, "rated 100") == 1 && meta_is(d, "1", "rated 100"));
+    snprintf(rec, sizeof rec, "%s", in_dir("t.srv1.1.rec"));
+    stat(rec, &before);
+    check("same value: nothing written", mp_dl_edit_meta(d, "srv1", "1", new_meta, "rated 100") == 0
+          && !stat(rec, &after) && after.st_ino == before.st_ino);
+    check("no such track, or of another server: nothing", mp_dl_edit_meta(d, "srv1", "9", new_meta, "x") == 0
+          && mp_dl_edit_meta(d, "srv2", "1", new_meta, "x") == 0 && mp_dl_edit_meta(d, "../x", "1", new_meta, "x") == 0
+          && !mp_dl_meta(d, "srv2", "1", copy_meta, got) && info(d, "9").state == MP_DL_NONE && meta_is(d, "1", "rated 100"));
+    mp_dl_close(d);
+    d = open_dl(0);
+    check("still there after reopening, file untouched", meta_is(d, "1", "rated 100") && done_file(d, "1"));
+    snprintf(tmp, sizeof tmp, "%s.tmp", rec);
+    mkdir(tmp, 0700);                                   /* the temporary file cannot be created */
+    check("write failed: old value in memory", mp_dl_edit_meta(d, "srv1", "1", new_meta, "rated 0") == -1
+          && meta_is(d, "1", "rated 100"));
+    mp_dl_close(d);
+    rmdir(tmp);
+    d = open_dl(0);
+    check("write failed: old record intact", meta_is(d, "1", "rated 100") && done_file(d, "1"));
+    mp_dl_close(d);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 6) return 2;
@@ -811,6 +862,7 @@ int main(int argc, char **argv)
     collections();
     aac();
     hostile();
+    edited();
     loudness();
     playback(argv[4]);
     levelling(argv[4], argv[5]);

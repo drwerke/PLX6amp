@@ -591,8 +591,19 @@ UIViewController *MPControllerFor(NSDictionary *d)
 
 #define QUEUE_FIRST 8      // queued at once; the rest arrives along the way
 
+#define INDEX_MARGIN 40     // the alphabet index of iOS 6 runs over the whole table, header included
+
 @implementation MPSongsController {
     UISegmentedControl *_sort;
+    UIButton *_random;
+}
+
+// sorted by title there is an index on the right: the controls of the header stay clear of it
+- (void)placeHeader:(CGFloat)width
+{
+    CGFloat w = width - 10 - (_sort.selectedSegmentIndex == 0 ? INDEX_MARGIN : 10);
+    _random.frame = CGRectMake(10, 9, w, 38);
+    _sort.frame = CGRectMake(10, 56, w, 30);
 }
 
 static NSString *MPSongsPath(NSInteger sort)
@@ -614,8 +625,7 @@ static NSString *MPSongsPath(NSInteger sort)
     CGFloat w = self.view.bounds.size.width;
     UIView *h = [[UIView alloc] initWithFrame:CGRectMake(0, 0, w, 96)];
     h.backgroundColor = MPBackColor();
-    UIButton *b = MPBigButton(L(@"songs.random"), YES);
-    b.frame = CGRectMake(10, 9, w - 20, 38);
+    UIButton *b = _random = MPBigButton(L(@"songs.random"), YES);
     b.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [b addTarget:self action:@selector(random:) forControlEvents:UIControlEventTouchUpInside];
     [h addSubview:b];
@@ -625,18 +635,19 @@ static NSString *MPSongsPath(NSInteger sort)
     _sort.tintColor = [UIColor colorWithWhite:0.25 alpha:1];
     [_sort setTitleTextAttributes:[NSDictionary dictionaryWithObject:[UIFont boldSystemFontOfSize:11] forKey:UITextAttributeFont]
                          forState:UIControlStateNormal];
-    _sort.frame = CGRectMake(10, 56, w - 20, 30);
     _sort.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     NSInteger sort = [[NSUserDefaults standardUserDefaults] integerForKey:@"songSort"];
     _sort.selectedSegmentIndex = sort >= 0 && sort < 4 ? sort : 0;
     [_sort addTarget:self action:@selector(sortChanged) forControlEvents:UIControlEventValueChanged];
     [h addSubview:_sort];
+    [self placeHeader:w];
     self.tableView.tableHeaderView = h;
 }
 
 - (void)sortChanged
 {
     [[NSUserDefaults standardUserDefaults] setInteger:_sort.selectedSegmentIndex forKey:@"songSort"];
+    [self placeHeader:self.tableView.tableHeaderView.bounds.size.width];
     [self resetPath:MPSongsPath(_sort.selectedSegmentIndex)];
 }
 

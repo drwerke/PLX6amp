@@ -228,7 +228,6 @@
 "gain.untagged" = "Titel ohne Daten";
 "gain.note" = "Verwendet die ReplayGain-Daten deiner Dateien. Automatisch nutzt den Albumwert, wenn ein Album der Reihe nach läuft, sonst den Titelwert. Spitzen werden nie abgeschnitten.";
 "goto.offline" = "Offline nicht verfügbar";
-"rating.offline" = "Keine Verbindung: Die Bewertung wurde nicht geändert";
 
 "menu.genres" = "Genres";
 "menu.decades" = "Jahrzehnte";
@@ -271,6 +270,7 @@
 "ax.lyrics" = "Songtext";
 "ax.cover" = "Cover";
 "ax.cover.hint" = "Mit drei Fingern wischen, um den Titel zu wechseln";
+"ax.fullscreen" = "Vollbild";
 
 /* history and statistics */
 "menu.history" = "Verlauf";

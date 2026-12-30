@@ -11,7 +11,12 @@ OpenSSL si costruisce con la ricetta di [openssl-ios6](https://github.com/drwerk
 fissato in `tools/openssl-ios6.pin`: la scarica `tools/setup_toolchain.sh` (senza rete: `OPENSSL_IOS6_DIR=/cartella` con
 una copia locale di quel commit). Per i test sul PC: `tools/openssl_ios6.sh host asan`, poi `make test`.
 
-La 0.4.0 (2026-12-24) è una **pre-release**, provata solo su un iPhone 3GS con iOS 6.1.6. Fatto con la 0.4.0: circa 40
+La 0.7.0 (2026-12-30) è una **pre-release**: nuova disposizione per iPad in orizzontale (menu, libreria, colonna con
+«In riproduzione» e coda), lettore a tutto schermo, voti senza rete, indice alfabetico corretto. Su un iPad 4 (iOS 6.1.3)
+la variante dimostrativa ha fatto il giro delle schermate senza errori, e coda, barra e rotazione sono state provate a
+mano. Tutto schermo, righe intere nella coda, indice corretto e voti senza rete non sono ancora provati su un dispositivo.
+
+La 0.4.0 (2026-12-24) è stata provata solo su un iPhone 3GS con iOS 6.1.6. Fatto con la 0.4.0: circa 40
 minuti di FLAC, in gran parte a schermo bloccato, senza interruzioni, errori né crash; RAM 15-16,5 MB (17,2 con
 equalizzatore e dissolvenza); decodifica 5-9% di CPU secondo il brano, equalizzatore circa 9%; una dissolvenza miscelata
 in 245 ms; primo collegamento locale 70-98 ms, ripresi circa 35 ms; `ssltest` (il programma di prova della ricetta di OpenSSL) con risultati identici al PC (148
@@ -47,7 +52,7 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 | 11 | Timer di spegnimento a 15 minuti e "fine brano", a schermo bloccato, anche con file scaricati e download in corso | sfuma e va in pausa; il brano dopo non parte; i download non si fermano subito | da fare |
 | 12 | Ascolti fatti senza rete, poi torna la rete | risultano sul server una volta sola | da fare |
 | 13 | Cuore e stelle in riproduzione; riga Preferiti; scarica Preferiti | voto sul server; elenco corretto; scaricati come una playlist | da fare |
-| 14 | Cambia un voto in modalità aereo | messaggio chiaro, il cuore torna com'era | da fare |
+| 14 | Cambia un voto in modalità aereo, poi torna in rete | il voto resta e arriva al server | da fare |
 | 15 | "Vai all'album" e "Vai all'artista" con e senza rete | pagina giusta; senza rete l'album scaricato, altrimenti un messaggio | da fare |
 | 16 | Menu dei brani, album, playlist, artisti (pressione lunga) | ogni voce fa quello che dice; "Annulla" è in fondo | da fare |
 | 17 | Chiudi l'app con una coda mista (scaricati e no) e riapri | stessa coda e posizione, in pausa | da fare |
@@ -125,8 +130,8 @@ In caso di problema: Impostazioni → Diagnostica (in inglese).
 ### 0.6.5: download in AAC (in parte)
 
 Fatto sul 3GS il 2026-12-29: tre brani FLAC scaricati in AAC 256 da un server vero e ascoltati in modalità aereo; 14 avvii e
-spostamenti, suono entro 0,5 s, nessun errore. Restano da fare: precisione del punto dopo uno spostamento, passaggio
-naturale al brano dopo, dissolvenza, livellamento e i punti 4 e 5.
+spostamenti, suono entro 0,5 s, nessun errore. Confermata poi sul 3GS la precisione del punto dopo uno spostamento.
+Restano da fare: passaggio naturale al brano dopo, dissolvenza, livellamento e i punti 4 e 5.
 
 1. Impostazioni, Download, «Formato compresso» AAC: le voci di qualità diventano «AAC …». Lo streaming non cambia.
 2. Scaricare un album FLAC a 256: nel diario "decision (AAC asked)"; segni di avanzamento fino a ✓.
@@ -140,3 +145,12 @@ naturale al brano dopo, dissolvenza, livellamento e i punti 4 e 5.
 1. Spostarsi con la barra del tempo: avanti, indietro, vicino alla fine, più volte di seguito. Nel diario "seek: N requests, K KB, M ms".
 2. Cambiare brano mentre si sta spostando: immediato.
 3. Lasciar finire il brano dopo uno spostamento: passaggio senza pause.
+
+### 0.7.0: iPad, voti senza rete, indice (tutte da fare)
+
+1. iPad in orizzontale: la coda nella colonna mostra righe intere, anche con il brano corrente tra gli ultimi.
+2. Pulsante in alto nella colonna: tutto schermo con e senza testo; chiusura con il pulsante e ruotando in verticale;
+   voto, menu «…» e uscita audio da lì.
+3. Brani ordinati per titolo, iPad e iPhone: l'indice non copre «Riproduci casuale» né gli ordinamenti.
+4. Voti senza rete: cuore e stelle in modalità aereo, chiudi e riapri, torna in rete e controlla sul server.
+

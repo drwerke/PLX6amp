@@ -228,7 +228,6 @@
 "gain.untagged" = "Canciones sin datos";
 "gain.note" = "Usa los datos ReplayGain de tus archivos. El modo automático aplica la ganancia del álbum cuando un álbum suena en orden y, si no, la de la canción. Los picos nunca se recortan.";
 "goto.offline" = "No disponible sin conexión";
-"rating.offline" = "Sin conexión: la valoración no ha cambiado";
 
 "menu.genres" = "Géneros";
 "menu.decades" = "Décadas";
@@ -271,6 +270,7 @@
 "ax.lyrics" = "Letra";
 "ax.cover" = "Carátula";
 "ax.cover.hint" = "Desliza con tres dedos para cambiar de canción";
+"ax.fullscreen" = "Pantalla completa";
 
 /* history and statistics */
 "menu.history" = "Historial";

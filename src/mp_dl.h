@@ -104,6 +104,16 @@ int mp_dl_converted_kbps(mp_dl *d, const char *server, const char *key);
  * without it stay valid. */
 void mp_dl_rg(mp_dl *d, const char *server, const char *key, mp_rg *rg);
 
+/* the stored metadata of one track: 1 = there, fn has been called as by the enumerations below */
+int mp_dl_meta(mp_dl *d, const char *server, const char *key,
+               void (*fn)(void *ctx, const mp_dl_item *item, const mp_dl_info *info, int single), void *ctx);
+/* Replaces it: fn receives the present one and returns the new one, in a block from malloc that is taken over, or NULL
+ * to leave it. Only the record of the track is written, atomically and in the same format; nothing changes if that
+ * fails. 1 = replaced, 0 = no such track or nothing to change, -1 = not written. Writes to disk, and fn must not call
+ * back into mp_dl. */
+typedef void *(*mp_dl_meta_fn)(void *ctx, const void *meta, size_t len, size_t *new_len);
+int mp_dl_edit_meta(mp_dl *d, const char *server, const char *key, mp_dl_meta_fn fn, void *ctx);
+
 /* Enumerations call fn with the lock held: copy and return, do not call back into mp_dl. */
 typedef void (*mp_dl_track_fn)(void *ctx, const mp_dl_item *item, const mp_dl_info *info, int single);
 typedef void (*mp_dl_coll_fn)(void *ctx, const char *server, const char *key, const void *meta, size_t meta_len,

@@ -6,7 +6,7 @@
     python3 -I tools/make_screenshots.py FOLDER [FOLDER ...] [--out docs/screenshots] [--colors 256]
 
 FOLDER holds the PNGs copied from a device (tools/demo_device.sh fetch); give one per device to combine them.
-It writes a few side by side strips (and the two large iPad pictures), without any frame or logo, and prints the
+It writes a few side by side strips (for the iPad too), without any frame or logo, and prints the
 section to paste into the README. Files are re-encoded, so no metadata of the originals is kept.
 """
 import argparse, os, re, sys
@@ -23,8 +23,8 @@ SHEETS = [
      "Menu, albums, an album page and genres on an iPhone"),
     ("iphone-more", "iphone", ["07-equalizer", "08-history", "09-statistics", "13-downloads-search"], 320,
      "Equalizer, history, statistics and search in the downloads on an iPhone"),
-    ("ipad-home", "ipad-landscape", ["01-home"], 1024, "Home on an iPad"),
-    ("ipad-album", "ipad-landscape", ["03-album"], 1024, "An album page on an iPad"),
+    ("ipad", "ipad-landscape", ["01-home", "03-album", "16-full-screen"], 640,
+     "Home, an album page and the full screen player with lyrics on an iPad"),
     ("ipad-portrait", "ipad-portrait", ["04-now-playing", "09-statistics"], 512, "Now Playing and statistics on an iPad"),
 ]
 

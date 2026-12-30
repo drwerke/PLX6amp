@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 PLX6amp contributors
-// Main container: side menu (always visible on iPad), content, mini player at the bottom.
+// Main container: side menu (always visible on iPad), content, mini player at the bottom. On the iPad in landscape a
+// column with "Now Playing" and the queue takes the place of the mini player.
 #import "MPApp.h"
 #import "MPBrowse.h"
 #import "MPConnection.h"
@@ -18,6 +19,8 @@
 #include "mp_net.h"
 
 #define MENU_W 260
+#define MENU_WIDE_W 200             // iPad in landscape: room for the column on the right
+#define PANEL_W 320
 #define MINI_H 54
 
 static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdiomPad; }
@@ -104,12 +107,22 @@ static BOOL MPPad(void) { return UI_USER_INTERFACE_IDIOM() == UIUserInterfaceIdi
 @interface MPMenuController : UITableViewController
 @property (nonatomic, copy) void (^pick)(int index);
 @property (nonatomic) int current;
+@property (nonatomic) BOOL hidesNow;          // "Now Playing" is already on screen
 @end
 
 @implementation MPMenuController
 
 // the number of the page shown by each row; genres (9) and decades (10) sit after the albums, history (11) after playlists
 static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9, 10, 5, 11, 6, 7, 8 }; return e[row]; }
+#define NOW_ROW 9
+// the row of MPEntryAt shown at a row of the table
+- (NSInteger)rowAt:(NSIndexPath *)ip { return _hidesNow && ip.row >= NOW_ROW ? ip.row + 1 : ip.row; }
+- (void)setHidesNow:(BOOL)hides
+{
+    if (hides == _hidesNow) return;
+    _hidesNow = hides;
+    if (self.isViewLoaded) [self.tableView reloadData];
+}
 
 - (NSArray *)entries
 {
@@ -132,7 +145,7 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     self.tableView.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, 1)];
 }
 
-- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [[self entries] count] / 2; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return [[self entries] count] / 2 - (_hidesNow ? 1 : 0); }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip
 {
@@ -143,10 +156,11 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
         c.textLabel.font = [UIFont boldSystemFontOfSize:15];
         c.textLabel.backgroundColor = [UIColor clearColor];
     }
-    BOOL on = MPEntryAt(ip.row) == _current;
-    c.textLabel.text = L([[self entries] objectAtIndex:ip.row * 2 + 1]);
+    NSInteger row = [self rowAt:ip];
+    BOOL on = MPEntryAt(row) == _current;
+    c.textLabel.text = L([[self entries] objectAtIndex:row * 2 + 1]);
     c.textLabel.textColor = on ? MPAccentColor() : [UIColor colorWithWhite:0.82 alpha:1];
-    c.imageView.image = MPIcon([[self entries] objectAtIndex:ip.row * 2], 22, on ? MPAccentColor() : [UIColor colorWithWhite:0.75 alpha:1]);
+    c.imageView.image = MPIcon([[self entries] objectAtIndex:row * 2], 22, on ? MPAccentColor() : [UIColor colorWithWhite:0.75 alpha:1]);
     return c;
 }
 
@@ -158,7 +172,7 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip
 {
     [tv deselectRowAtIndexPath:ip animated:NO];
-    _pick(MPEntryAt(ip.row));
+    _pick(MPEntryAt([self rowAt:ip]));
 }
 @end
 
@@ -173,8 +187,9 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     UIView *_slide;
     UIControl *_shield;
     MPMiniPlayer *_mini;
+    MPNowPlayingController *_panel;         // iPad only, on screen in landscape
     NSTimer *_timer;
-    BOOL _open, _asked, _chose;
+    BOOL _open, _asked, _chose, _wide;
 }
 
 - (void)viewDidLoad
@@ -210,6 +225,12 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     _shield.hidden = YES;
     [_shield addTarget:self action:@selector(closeMenu) forControlEvents:UIControlEventTouchUpInside];
     [_slide addSubview:_shield];
+    if (MPPad()) {
+        _panel = [MPNowPlayingController new];
+        _panel.panel = YES;
+        [self addChildViewController:_panel];
+        [_panel didMoveToParentViewController:self];
+    }
     if (!MPPad()) {
         UIPanGestureRecognizer *pan = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
         pan.delegate = self;
@@ -233,9 +254,12 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
 - (void)layoutColumns
 {
     CGRect b = self.view.bounds;
-    CGFloat x = MPPad() ? MENU_W + 1 : _open ? MENU_W : 0, w = MPPad() ? b.size.width - MENU_W - 1 : b.size.width;
+    _wide = MPPad() && b.size.width > b.size.height;
+    CGFloat menu = _wide ? MENU_WIDE_W : MENU_W, column = _wide ? PANEL_W + 1 : 0;
+    CGFloat x = MPPad() ? menu + 1 : _open ? MENU_W : 0, w = MPPad() ? b.size.width - menu - 1 - column : b.size.width;
+    if (MPPad()) [self layoutPanel:menu];
     _slide.frame = CGRectMake(x, 0, w, b.size.height);
-    CGFloat mini = [[MPPlayback shared] currentTrack] ? MINI_H : 0;
+    CGFloat mini = !_wide && [[MPPlayback shared] currentTrack] ? MINI_H : 0;
     _content.view.frame = CGRectMake(0, 0, w, b.size.height - mini);
     _mini.frame = CGRectMake(0, b.size.height - mini, w, MINI_H);
     _mini.hidden = !mini;
@@ -243,13 +267,49 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     _shield.hidden = !_open || MPPad();
 }
 
+// only frames change and the column comes and goes: the page, its scroll position and the queue stay as they are
+- (void)layoutPanel:(CGFloat)menu
+{
+    CGRect b = self.view.bounds;
+    _menu.view.frame = CGRectMake(0, 0, menu, b.size.height);
+    _menu.hidesNow = _wide;
+    if (_wide) {
+        _panel.view.frame = CGRectMake(b.size.width - PANEL_W, 0, PANEL_W, b.size.height);
+        if (!_panel.view.superview) [self.view addSubview:_panel.view];
+        [self closeNowPlayingSheet];
+    } else if (_panel.isViewLoaded) [_panel.view removeFromSuperview];
+}
+
+// "Now Playing" opened in portrait is not needed beside the column. Left alone while it has a menu or a page over it.
+- (void)closeNowPlayingSheet
+{
+    UINavigationController *nav = (UINavigationController *)self.presentedViewController;
+    if (![nav isKindOfClass:[UINavigationController class]] || [nav isBeingDismissed] || nav.presentedViewController) return;
+    MPNowPlayingController *now = [nav.viewControllers objectAtIndex:0];
+    if (![now isKindOfClass:[MPNowPlayingController class]] || now.busy) return;
+    BOOL lyrics = now.lyricsOn;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!_wide || self.presentedViewController != nav || [nav isBeingDismissed]) return;
+        _panel.lyricsOn = lyrics;
+        [self dismissViewControllerAnimated:YES completion:nil];
+    });
+}
+
 - (void)viewWillLayoutSubviews { [super viewWillLayoutSubviews]; [self layoutColumns]; }
+
+// under a form sheet the view may not be laid out again by itself
+- (void)didRotateFromInterfaceOrientation:(UIInterfaceOrientation)from
+{
+    [super didRotateFromInterfaceOrientation:from];
+    if (MPPad()) [self layoutColumns];
+}
 
 - (void)setMenu:(BOOL)open
 {
     _open = open;
     [_content.view endEditing:YES];
-    [UIView animateWithDuration:0.22 animations:^{ [self layoutColumns]; }];
+    if (MPPad()) [self layoutColumns];                  // the menu is always there: nothing slides
+    else [UIView animateWithDuration:0.22 animations:^{ [self layoutColumns]; }];
 }
 
 - (void)toggleMenu { [self setMenu:!_open]; }
@@ -301,7 +361,7 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
 
 - (void)nowPlaying
 {
-    if (self.presentedViewController) return;
+    if (_wide || self.presentedViewController) return;
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[MPNowPlayingController new]];
     nav.modalPresentationStyle = UIModalPresentationFormSheet;
     [self presentViewController:nav animated:YES completion:nil];
@@ -333,6 +393,7 @@ static int MPEntryAt(NSInteger row) { static const int e[] = { 0, 1, 2, 3, 4, 9,
     [super viewDidAppear:animated];
     [[UIApplication sharedApplication] beginReceivingRemoteControlEvents];
     [self becomeFirstResponder];
+    [self layoutColumns];           // the iPad may have turned under the full screen player
     if (!_asked && ![MPConnection shared].record) [MPSetupController presentFrom:self];
     _asked = YES;
 }

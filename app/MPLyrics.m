@@ -8,7 +8,6 @@
 
 #define CACHED_FILES 300                // lyrics of tracks which are not downloaded
 #define HOLD_SECONDS 4                  // automatic scrolling waits this long after the finger
-#define FONT [UIFont boldSystemFontOfSize:16]
 
 static NSString *MPLyricsIn(NSSearchPathDirectory where, NSString *sub)
 {
@@ -164,6 +163,7 @@ static BOOL MPStreamPath(NSString *path)
 }
 
 - (void)leave { if (_close) _close(); }
+- (UIFont *)font { return [UIFont boldSystemFontOfSize:_large ? 28 : 16]; }
 
 - (void)show:(MPLyrics *)lyrics message:(NSString *)message
 {
@@ -229,9 +229,9 @@ static BOOL MPStreamPath(NSString *path)
 {
     NSString *s = [self textAt:ip.row];
     if (![s length]) return 16;
-    CGSize size = [s sizeWithFont:FONT constrainedToSize:CGSizeMake(MAX(40, tv.bounds.size.width - 20), 2000)
+    CGSize size = [s sizeWithFont:[self font] constrainedToSize:CGSizeMake(MAX(40, tv.bounds.size.width - 20), 2000)
                     lineBreakMode:NSLineBreakByWordWrapping];
-    return ceil(size.height) + 12;
+    return ceil(size.height) + (_large ? 22 : 12);
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip
@@ -240,7 +240,7 @@ static BOOL MPStreamPath(NSString *path)
     if (!c) {
         c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"l"];
         c.selectionStyle = UITableViewCellSelectionStyleNone;
-        c.textLabel.font = FONT;
+        c.textLabel.font = [self font];
         c.textLabel.numberOfLines = 0;
         c.textLabel.textAlignment = NSTextAlignmentCenter;
         c.textLabel.backgroundColor = [UIColor clearColor];

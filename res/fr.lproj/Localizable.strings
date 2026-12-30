@@ -228,7 +228,6 @@
 "gain.untagged" = "Morceaux sans données";
 "gain.note" = "Utilise les données ReplayGain de vos fichiers. Le mode automatique applique le gain de l'album quand un album est lu dans l'ordre, sinon celui du morceau. Les crêtes ne sont jamais écrêtées.";
 "goto.offline" = "Indisponible hors connexion";
-"rating.offline" = "Pas de connexion : la note n’a pas été modifiée";
 
 "menu.genres" = "Genres";
 "menu.decades" = "Décennies";
@@ -271,6 +270,7 @@
 "ax.lyrics" = "Paroles";
 "ax.cover" = "Pochette";
 "ax.cover.hint" = "Balayez avec trois doigts pour changer de titre";
+"ax.fullscreen" = "Plein écran";
 
 /* history and statistics */
 "menu.history" = "Historique";

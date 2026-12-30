@@ -6,27 +6,86 @@
 #import "MPDownloads.h"
 #import "MPPlayback.h"
 #import "MPTheme.h"
+#import <objc/runtime.h>
+#include "mp_rateq.h"
 
 NSString *const MPRatingChanged = @"MPRatingChanged";
 // userRating>=8 in the server's media query syntax
 NSString *const MPFavoritesPath = @"/library/sections/{s}/all?type=10&userRating%3E=8&sort=titleSort";
 
-// all on the main thread
-static NSMutableDictionary *MPShown;       // machine/key -> rating as shown (newer than the one in the track)
-static NSMutableDictionary *MPSaved;       // last value the server is known to have, while writing
-static NSMutableSet *MPWriting;
+// Ratings are saved first and sent when the server can be told (src/mp_rateq.h). As with the plays reported later, they
+// stay after a logout and are sent only to the server they were given for. All on the main thread.
+static NSMutableDictionary *MPShown;       // server/key -> rating as shown (newer than the one in the track)
+static NSMutableDictionary *MPStored;      // server/key -> rating in the download's record, NSNull = not downloaded
+static NSMutableDictionary *MPStamp;       // server/key -> counts what happened to its rating: older reads are void
+static NSMutableSet *MPFresh;              // just given while connected: a refusal is told to the user
+static NSString *MPSending;                // server/key of the request in flight
+static NSString *MPDenied;                 // token the server answered 401 to: not used again for ratings
+static char MPServerOfTrack;
+
+static NSString *MPPendingPath(void)
+{
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES) objectAtIndex:0];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    return [dir stringByAppendingPathComponent:@"ratings.txt"];
+}
+
+static mp_rateq *MPPending(void)
+{
+    static mp_rateq *q;
+    if (!q) {
+        q = mp_rateq_new(MP_RATEQ_MAX);
+        if (!q) abort();
+        mp_rateq_load(q, [MPPendingPath() fileSystemRepresentation]);
+        MPShown = [NSMutableDictionary dictionary];
+        MPFresh = [NSMutableSet set];
+        MPStored = [NSMutableDictionary dictionary];
+        MPStamp = [NSMutableDictionary dictionary];
+    }
+    return q;
+}
+
+static void MPSavePending(void)
+{
+    if (!mp_rateq_save(MPPending(), [MPPendingPath() fileSystemRepresentation])) MPDiag(@"ratings: cannot be saved");
+}
+
+// server a track belongs to: its own if downloaded, else the one in use when it was first looked at, so that a track
+// still in the queue after another server is chosen is not rated there
+static NSString *MPServerOf(NSDictionary *t)
+{
+    NSString *sid = [t objectForKey:@"sid"] ?: objc_getAssociatedObject(t, &MPServerOfTrack);
+    if (!sid) {
+        sid = [MPDownloads serverId];
+        if (sid && t) objc_setAssociatedObject(t, &MPServerOfTrack, sid, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    return sid;
+}
 
 static NSString *MPRatingKey(NSDictionary *t)
 {
-    NSString *k = [t objectForKey:@"k"];
-    if (!MPSafeKey(k)) return nil;
-    if (!MPShown) {
-        MPShown = [NSMutableDictionary dictionary];
-        MPSaved = [NSMutableDictionary dictionary];
-        MPWriting = [NSMutableSet set];
-    }
-    return [NSString stringWithFormat:@"%@/%@",
-            [t objectForKey:@"sid"] ?: [[MPConnection shared].record objectForKey:@"machine"] ?: @"", k];
+    NSString *k = [t objectForKey:@"k"], *sid = MPServerOf(t);
+    MPPending();
+    return MPSafeKey(k) && sid ? [NSString stringWithFormat:@"%@/%@", sid, k] : nil;
+}
+
+static const mp_rate *MPWaiting(NSDictionary *t)
+{
+    return mp_rateq_find(MPPending(), [MPServerOf(t) UTF8String], [[t objectForKey:@"k"] UTF8String]);
+}
+
+static int MPTenths(float rating) { return (int)(rating * 10 + 0.5f); }
+
+static void MPTouch(NSString *id_)
+{
+    [MPStamp setObject:[NSNumber numberWithUnsignedInt:[[MPStamp objectForKey:id_] unsignedIntValue] + 1] forKey:id_];
+}
+
+// what the server has: kept for this run and, for a downloaded track, on disk
+static void MPKnown(float rating, NSString *id_, NSString *key, NSString *sid)
+{
+    [MPShown setObject:[NSNumber numberWithFloat:rating] forKey:id_];
+    [[MPDownloads shared] storeRating:rating track:key server:sid];
 }
 
 static void MPNotify(void) { [[NSNotificationCenter defaultCenter] postNotificationName:MPRatingChanged object:nil]; }
@@ -40,43 +99,58 @@ static NSString *MPStars(float rating)
     return s;
 }
 
-// a track downloaded from another server: its number means nothing to this one
-static BOOL MPForeign(NSDictionary *t)
+static void MPRatingFailed(void)
 {
-    NSString *sid = [t objectForKey:@"sid"];
-    return sid && ![sid isEqualToString:[MPDownloads serverId]];
+    [[[UIAlertView alloc] initWithTitle:L(@"rating.failed") message:nil delegate:nil cancelButtonTitle:L(@"ok")
+                      otherButtonTitles:nil] show];
 }
 
-static void MPRatingFailed(NSString *why)
+static BOOL MPCanSend(void)
 {
-    [[[UIAlertView alloc] initWithTitle:why message:nil delegate:nil cancelButtonTitle:L(@"ok") otherButtonTitles:nil] show];
+    MPConnection *c = [MPConnection shared];
+    return c.server && !c.probing && [[MPDownloads shared] networkReachable];
 }
 
-static void MPSendRating(NSString *id_, NSString *key)
+// one at a time, oldest first. No timer: started by a new rating, a connection event or the return to the foreground;
+// it stops at the first answer that asks to wait
+static void MPFlushRatings(void)
 {
+    if (MPSending || !MPCanSend()) return;
     MPServer *srv = [MPConnection shared].server;
-    float wanted = [[MPShown objectForKey:id_] floatValue];
+    NSString *sid = [MPDownloads serverId];
+    if (!sid || [srv.token isEqualToString:MPDenied]) return;
+    const mp_rate *e = mp_rateq_next(MPPending(), [sid UTF8String]);
+    if (!e) return;
+    NSString *key = [NSString stringWithUTF8String:e->key], *id_ = [NSString stringWithFormat:@"%@/%@", sid, key];
+    int sent = e->rating;
     NSString *url = [NSString stringWithFormat:@"%@/:/rate?identifier=com.plexapp.plugins.library&key=%@&rating=%g",
-                     srv.base, key, wanted > 0 ? wanted : -1];
-    NSString *headers = MPHeaders(srv.token);
-    [MPWriting addObject:id_];
-    void (^finish)(int) = ^(int status) {
-        BOOL ok = status >= 200 && status <= 299;
-        [MPWriting removeObject:id_];
-        if (ok) [MPSaved setObject:[NSNumber numberWithFloat:wanted] forKey:id_];
-        if ([[MPShown objectForKey:id_] floatValue] != wanted) { MPSendRating(id_, key); return; }    // changed meanwhile
-        if (!ok) {
-            [MPShown setObject:[MPSaved objectForKey:id_] ?: [NSNumber numberWithFloat:0] forKey:id_];
-            MPNotify();
-            MPRatingFailed(L(status ? @"rating.failed" : @"rating.offline"));
-        }
-        [MPSaved removeObjectForKey:id_];
-    };
-    if (!srv || ![[MPDownloads shared] networkReachable]) { MPMain(^{ finish(0); }); return; }
+                     srv.base, key, sent > 0 ? sent / 10.0 : -1.0];
+    NSString *token = srv.token, *headers = MPHeaders(token);
+    MPSending = id_;
     MPRunNet(^{
         int status = 0;
         MPRequest(@"server (rate)", @"PUT", url, headers, 0, &status, NULL);
-        MPMain(^{ finish(status); });
+        MPMain(^{
+            int revert = 0;
+            int out = mp_rateq_done(MPPending(), [sid UTF8String], [key UTF8String], sent, status, &revert);
+            MPSending = nil;
+            MPTouch(id_);
+            MPSavePending();
+            if (out == MP_RATE_LATER || out == MP_RATE_AUTH) {
+                if (out == MP_RATE_AUTH) MPDenied = [token copy];
+                [MPFresh removeAllObjects];
+                return;
+            }
+            if (out == MP_RATE_SENT) MPKnown(sent / 10.0f, id_, key, sid);
+            if (out == MP_RATE_REFUSED) {
+                MPDiag(@"ratings: one refused and dropped");
+                [MPShown setObject:[NSNumber numberWithFloat:revert / 10.0f] forKey:id_];
+                MPNotify();
+                if ([MPFresh containsObject:id_]) MPRatingFailed();
+            }
+            if (!mp_rateq_find(MPPending(), [sid UTF8String], [key UTF8String])) [MPFresh removeObject:id_];
+            MPFlushRatings();
+        });
     });
 }
 
@@ -96,38 +170,67 @@ static void MPSendRating(NSString *id_, NSString *key)
 
 @implementation MPRating
 
++ (void)load
+{
+    @autoreleasepool {
+        for (NSString *name in [NSArray arrayWithObjects:MPConnectionChanged, UIApplicationWillEnterForegroundNotification, nil])
+            [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:nil
+                                                          usingBlock:^(NSNotification *n) { MPFlushRatings(); }];
+    }
+}
+
 + (float)ratingFor:(NSDictionary *)t
 {
     NSString *id_ = MPRatingKey(t);
+    const mp_rate *e = id_ ? MPWaiting(t) : NULL;
+    if (e) return e->rating / 10.0f;
     NSNumber *n = id_ ? [MPShown objectForKey:id_] : nil;
+    // A track taken from the downloads, or restored with the queue while there is no server, may carry an old value:
+    // the record on disk is kept up to date
+    if (!n && id_ && ([t objectForKey:@"sid"] || ![MPConnection shared].server)) {
+        id stored = [MPStored objectForKey:id_];
+        if (!stored) {
+            stored = [[MPDownloads shared] storedRating:[t objectForKey:@"k"] server:MPServerOf(t)] ?: (id)[NSNull null];
+            [MPStored setObject:stored forKey:id_];
+        }
+        if (stored != [NSNull null]) n = stored;
+    }
     return [n ?: [t objectForKey:@"rate"] floatValue];
 }
 
 + (void)refresh:(NSDictionary *)t
 {
-    NSString *id_ = MPRatingKey(t);
+    NSString *id_ = MPRatingKey(t), *sid = MPServerOf(t);
     MPServer *srv = [MPConnection shared].server;
-    if (!id_ || !srv || MPForeign(t) || [MPWriting containsObject:id_]) return;
+    if (!id_ || !srv || ![sid isEqualToString:[MPDownloads serverId]] || [MPSending isEqualToString:id_]) return;
+    NSNumber *stamp = [MPStamp objectForKey:id_] ?: [NSNumber numberWithUnsignedInt:0];
     MPFetchPage([@"/library/metadata/" stringByAppendingString:[t objectForKey:@"k"]], 0, 1,
                 ^(NSArray *items, NSArray *raw, long total, NSString *error) {
-        if (![raw count] || [MPWriting containsObject:id_]) return;
+        // a rating given or sent since the question was asked: the answer may be older than it
+        if (![raw count] || [MPSending isEqualToString:id_] || ![sid isEqualToString:[MPDownloads serverId]] ||
+            [[MPStamp objectForKey:id_] unsignedIntValue] != [stamp unsignedIntValue]) return;
         float r = [MPStr(MPGet([raw objectAtIndex:0], @"userRating")) floatValue];
         float was = [self ratingFor:t];
-        [MPShown setObject:[NSNumber numberWithFloat:r] forKey:id_];
-        if (r != was) MPNotify();
+        MPKnown(r, id_, [t objectForKey:@"k"], sid);
+        if (MPWaiting(t)) {                 // the one given here still wins; this is what a refusal would go back to
+            mp_rateq_set_previous(MPPending(), [sid UTF8String], [[t objectForKey:@"k"] UTF8String], MPTenths(r));
+            MPSavePending();
+        } else if (r != was) MPNotify();
     });
 }
 
 + (void)set:(float)rating for:(NSDictionary *)t
 {
+    if (!MPSafeKey([t objectForKey:@"k"])) return;
     NSString *id_ = MPRatingKey(t);
-    if (!id_) return;
-    if (MPForeign(t)) { MPRatingFailed(L(@"rating.offline")); return; }
-    BOOL busy = [MPWriting containsObject:id_];
-    if (!busy) [MPSaved setObject:[NSNumber numberWithFloat:[self ratingFor:t]] forKey:id_];
-    [MPShown setObject:[NSNumber numberWithFloat:rating > 0 ? rating : 0] forKey:id_];
+    if (!id_) { MPRatingFailed(); return; }      // no server has ever been chosen for it
+    if (!mp_rateq_put(MPPending(), [MPServerOf(t) UTF8String], [[t objectForKey:@"k"] UTF8String],
+                      MPTenths(rating > 0 ? rating : 0), MPTenths([self ratingFor:t]))) { MPRatingFailed(); return; }
+    MPSavePending();
+    MPTouch(id_);
+    if (MPCanSend()) [MPFresh addObject:id_];
     MPNotify();
-    if (!busy) MPSendRating(id_, [t objectForKey:@"k"]);
+    MPFlushRatings();
 }
 
 + (void)heart:(NSDictionary *)t from:(UIView *)view
@@ -221,14 +324,17 @@ static void MPSendRating(NSString *id_, NSString *key)
     [h addSubview:shuffle];
     [h addSubview:save];
     self.tableView.tableHeaderView = h;
+    // removed with the other observers of the table (MPListController)
+    [[NSNotificationCenter defaultCenter] addObserver:self.tableView selector:@selector(reloadData) name:MPRatingChanged
+                                               object:nil];
 }
 
-// in case the server ignored the filter, nothing unrated is shown as a favorite
+// in case the server ignored the filter, nothing unrated is shown as a favorite; nor one whose removal is still waiting
 - (NSArray *)itemsInSection:(NSInteger)section
 {
     NSMutableArray *a = [NSMutableArray array];
     for (NSDictionary *d in [super itemsInSection:section])
-        if ([[d objectForKey:@"rate"] floatValue] >= MP_FAVORITE) [a addObject:d];
+        if ([MPRating ratingFor:d] >= MP_FAVORITE) [a addObject:d];
     return a;
 }
 
@@ -237,7 +343,10 @@ static void MPSendRating(NSString *id_, NSString *key)
     if (at >= [items count]) return;
     if ([MPPlayback shared].shuffle) [[MPPlayback shared] toggleShuffle];
     NSArray *first = [items subarrayWithRange:NSMakeRange(at, MIN((NSUInteger)QUEUE_FIRST, [items count] - at))];
-    [[MPPlayback shared] playTracks:first index:0 continuing:[self resolvedPath] at:(long)(at + [first count]) total:[self total]];
+    // where the server's list goes on: counted before the filter above
+    NSUInteger last = [[super itemsInSection:0] indexOfObjectIdenticalTo:[first lastObject]];
+    [[MPPlayback shared] playTracks:first index:0 continuing:[self resolvedPath]
+                                 at:(long)(last == NSNotFound ? at + [first count] : last + 1) total:[self total]];
     [[NSNotificationCenter defaultCenter] postNotificationName:MPShowNowPlayingNotification object:nil];
 }
 

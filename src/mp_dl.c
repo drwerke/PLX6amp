@@ -980,6 +980,61 @@ void mp_dl_rg(mp_dl *d, const char *server, const char *key, mp_rg *rg)
     pthread_mutex_unlock(&d->mu);
 }
 
+int mp_dl_meta(mp_dl *d, const char *server, const char *key, mp_dl_track_fn fn, void *ctx)
+{
+    int i;
+    pthread_mutex_lock(&d->mu);
+    i = server && key ? find_track(d, server, key) : -1;
+    if (i >= 0) {
+        mp_dl_info n = info_of(d->tr[i]);
+        fn(ctx, &d->tr[i]->it, &n, d->tr[i]->single);
+    }
+    pthread_mutex_unlock(&d->mu);
+    return i >= 0;
+}
+
+int mp_dl_edit_meta(mp_dl *d, const char *server, const char *key, mp_dl_meta_fn fn, void *ctx)
+{
+    void *old = NULL, *meta = NULL;
+    size_t old_len = 0, len = 0;
+    wbuf w = { 0 };
+    char path[1100];
+    int i, r = 0;
+    if (!mp_dl_valid_id(server) || !mp_dl_valid_id(key)) return 0;
+    pthread_mutex_lock(&d->io);             /* held throughout: the track cannot be removed, nor its record written */
+    pthread_mutex_lock(&d->mu);
+    i = find_track(d, server, key);
+    if (i >= 0) { old_len = d->tr[i]->it.meta_len; old = dup_mem(d->tr[i]->it.meta, old_len); }
+    pthread_mutex_unlock(&d->mu);
+    if (old) meta = fn(ctx, old, old_len, &len);
+    if (meta && len <= META_MAX) {
+        /* the record is written from a copy: memory changes only once it is on disk */
+        track t;
+        pthread_mutex_lock(&d->mu);
+        i = find_track(d, server, key);
+        t = *d->tr[i];
+        t.it.meta = meta; t.it.meta_len = len;
+        serialise_track(&w, &t);
+        pthread_mutex_unlock(&d->mu);
+        make_path(d, path, sizeof path, 't', server, key, "rec");
+        r = save(path, &w) ? 1 : -1;
+        if (r == 1) {
+            void *gone;
+            pthread_mutex_lock(&d->mu);
+            i = find_track(d, server, key);
+            gone = (void *)d->tr[i]->it.meta;
+            d->tr[i]->it.meta = meta; d->tr[i]->it.meta_len = len;
+            pthread_mutex_unlock(&d->mu);
+            meta = gone;
+        }
+        free(w.p);
+    }
+    pthread_mutex_unlock(&d->io);
+    free(meta);
+    free(old);
+    return r;
+}
+
 void mp_dl_tracks(mp_dl *d, mp_dl_track_fn fn, void *ctx)
 {
     int i;

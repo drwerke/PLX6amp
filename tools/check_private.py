@@ -45,6 +45,8 @@ def main():
         for d, dirs, files in os.walk(base):
             dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
             for f in files:
+                if f == '.git':             # in a git worktree it is a file that points to the repository
+                    continue
                 scan(base, os.path.join(d, f), found)
     for line in found:
         print(line)
